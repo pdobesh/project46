@@ -4,9 +4,9 @@ The triage agent's read-only evidence tools move behind two Amazon Bedrock Agent
 served as MCP tools. IAM decides which identity reaches which gateway; a Cedar policy decides which tool
 inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AWS Free plan account.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` is applied (Phases A0 and
-A1); Phase A2 adds the shared package `rl_common/` and moves the Brief 5 agent onto proposal schema 2.
-The plan's status line has the details.
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` and the buckets of
+`infra/` are applied, and the cases are uploaded (Phases A0 to A3). Phase A4 adds the tool function
+of the cases gateway; nothing of the gateway is deployed yet. The plan's status line has the details.
 
 | Path | What |
 |---|---|
@@ -14,12 +14,13 @@ The plan's status line has the details.
 | `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
 | `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
 | `infra/` | The lab's resources, applied by the owner as `rl-apply`; so far the evidence and artifacts buckets, with golden files in `infra/tests/golden/` |
+| `gateway/` | The tool schema (`tools.schema.json`), the tool functions (`functions/`), stand-in alert rules and runbooks, and their tests |
 | `rl_common/` | Shared by the tool functions, the agent and the evaluation: proposal schema 2, redaction, the policy table, evidence IDs, tool error bodies |
 | `agent/` | The Brief 5 triage agent on schema 2: Converse loop (`local.py`), evidence tools, answer checks, Bedrock record and replay |
 | `evals/` | Evaluation runs, metrics, gates against `evals/baseline.json`, the CI replay step, baseline rules, injection check |
 | `cases/`, `casegen/` | 15 synthetic cases and the generator that builds them from `casegen/specs/` |
 | `recordings/v1/`, `results/agent/v1/` | The Brief 5 live run: recordings as recorded, results migrated to schema 2 |
-| `tools/` | `apply.py`, `probe_ai.py` and `upload_evidence.py` (owner), `update_golden.py`, `check_golden.py`, `migrate_v2.py` |
+| `tools/` | `apply.py`, `probe_ai.py` and `upload_evidence.py` (owner), `update_golden.py`, `check_golden.py`, `migrate_v2.py`, `build_runbook_map.py`, `package_lambda.py` |
 | `docs/adr/` | Architecture decisions |
 | `.github/workflows/` | `terraform.yml` and `python.yml`; neither has AWS access |
 
@@ -46,11 +47,24 @@ cd ..
 python tools/update_golden.py      # after a policy change: rewrite the golden files, then review the diff
 python tools/update_golden.py --module infra
 python tools/upload_evidence.py --dry-run --all   # the keys an upload would write; no AWS
+python tools/build_runbook_map.py  # alert -> runbook map from the stand-in rules
+python tools/package_lambda.py cases   # build/lambda/rl-tool-cases.zip, reproducible; prints its hash
 python -m casegen.build --check    # the cases match their specs
 python -m pytest                   # the folders in pytest.ini
 python -m evals.ci                 # replay the latest recordings and gate them (archive only until Phase A7)
 python tools/migrate_v2.py --check # nothing left on proposal schema 1
 ```
+
+## Stand-ins
+
+Briefs 1 to 4 were not done, so some inputs of this brief are stand-ins (PLAN.md, decisions X1 to
+X3). Each is replaced by swapping files, not code.
+
+| Stand-in | Replaced by | Where |
+|---|---|---|
+| Alert rules with `runbook_url` | the alert rules of Briefs 3 and 4 | `gateway/alert_rules.sample.yaml`; `tools/build_runbook_map.py --rules` |
+| Four runbooks | the runbooks of Briefs 3 and 4 | `gateway/runbooks/`; `--runbooks` and `--base-url` |
+| Recorded evidence | the evidence of Briefs 3 and 4 | `cases/` (synthetic, ADR 0002), uploaded as `cases/<cNNN>/` |
 
 ## Checks with the read-only profile (local)
 
