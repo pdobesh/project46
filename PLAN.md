@@ -241,6 +241,10 @@ delete the plan file. Write `terraform.yml`.
   - `.gitignore` also covers `*.tfvars.json`, `*.auto.tfvars.json`, `.terraformrc`, `terraform.rc`
     and JSON plan files.
   - What is left for the owner is in section 4 ("Security").
+  - 2026-12-15: the security agent runs gitleaks and Trivy (installed in WSL), checks more GitHub
+    settings (environments, other secret stores, deploy keys, webhooks) and, in a new section F,
+    reports static AWS keys in GitHub secrets of the owner's other repositories. First run: gitleaks
+    and Trivy clean, one WARN in section F for a private repository of an earlier exercise.
 - [x] First commits (2026-12-15): the skeleton on `main`; `bootstrap/`, the tools and both workflows on
   the branch `a0-permissions`, so CI first runs on the pull request. Security gate on both commits:
   **PASS**.
