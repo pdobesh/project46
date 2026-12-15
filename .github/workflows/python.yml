@@ -1,13 +1,15 @@
 name: python
 
 # Unit tests of the Python code on each pull request that touches it. No AWS access of any kind
-# (docs/adr/0001-no-aws-access-from-ci.md). Later phases add the gateway handlers, the golden Cedar
-# renders and the offline decision matrix here.
+# (docs/adr/0001-no-aws-access-from-ci.md). The test folders are listed once, in pytest.ini. Later
+# phases add the gateway handlers, the golden Cedar renders and the offline decision matrix here.
 
 on:
   pull_request:
     paths:
       - "tools/**"
+      - "rl_common/**"
+      - "pytest.ini"
       - "requirements-ci.txt"
       - ".python-version"
       - ".github/workflows/python.yml"
@@ -15,6 +17,8 @@ on:
     branches: [main]
     paths:
       - "tools/**"
+      - "rl_common/**"
+      - "pytest.ini"
       - "requirements-ci.txt"
       - ".python-version"
       - ".github/workflows/python.yml"
@@ -48,4 +52,4 @@ jobs:
         run: python -m pip install --require-hashes --no-deps -r requirements-ci.txt
 
       - name: pytest
-        run: python -m pytest -q tools/tests
+        run: python -m pytest

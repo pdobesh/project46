@@ -8,7 +8,9 @@ applied by the owner, and checked in GitHub Actions without AWS credentials.
 Status (2026-12-15): Phase A0 is merged (pull request #1). Phase A1 passed: the probe created and
 deleted a gateway and a policy engine, and its answers close three open points (section 6, A1
 results). `bootstrap/` is applied: five roles, `rl-triage` taken over from `project45`, every role
-checked against its golden file in IAM (section 6, "Bootstrap applied"). Next: Phase A2.
+checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A2 is split in
+two: A2a, the package `rl_common/` with schema 2, is done (section 6, "A2a progress"). Next: A2b, the
+Brief 5 tree and the migration.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -134,7 +136,7 @@ The AI never does these.
 - [x] ~~Do not apply `project45/bootstrap`~~: it was applied on 2026-12-15, so `rl-triage` is imported here (section 6, "Bootstrap apply, first attempt").
 - [x] `project45/bootstrap`: `terraform state rm` of the four `rl-triage` resources (section 6).
 - [x] `python tools/apply.py bootstrap` (as `tf-admin`), 2026-12-15.
-- [ ] Add the printed profile blocks `rl-plan` and `rl-apply` to `~/.aws/config` (`rl-triage` is already there). The snippet already carries the `ca_bundle` from `terraform.tfvars`.
+- [x] Add the printed profile blocks `rl-plan` and `rl-apply` to `~/.aws/config` (`rl-triage` is already there). The snippet already carries the `ca_bundle` from `terraform.tfvars`. Done 2026-12-15: each profile answers `sts get-caller-identity` with its assumed role.
 - [ ] `python tools/apply.py infra` (as `rl-apply`) after each infra PR is merged.
 - [ ] Session B: run `tools/policy_matrix.py`, `tools/identity_check.py`, `tools/kill_switch.py off` and `on`.
 
@@ -278,8 +280,8 @@ On apply, the exclusive lock removes `invoke-one-model`. The new `rl-triage` pol
   resources with `removed` blocks or delete them). Until then, a project45 plan would try to create
   the role again.
 - [x] Owner: `python tools/apply.py bootstrap` again after pull request #3 (2026-12-15): applied.
-- [ ] Owner: add `rl-plan` and `rl-apply` from the printed snippet to `~/.aws/config`. `rl-triage` is
-  already there from Brief 5.
+- [x] Owner: add `rl-plan` and `rl-apply` from the printed snippet to `~/.aws/config`. `rl-triage` is
+  already there from Brief 5. Done 2026-12-15; both profiles assume their role.
 
 **Bootstrap applied (2026-12-15).** Checked by Claude, read-only (`claude-ro`):
 - `terraform plan -lock=false`: no changes.
@@ -361,6 +363,45 @@ the recorded tool text, `proposal` → `summary`, new fields null). Old recordin
 hash by design, because the tools changed. They move to `recordings/v1/`, and one new live run
 through the gateway is recorded in A7.
 *Checkpoint:* pytest green; `migrate_v2.py --check` reports nothing to do on a second run.
+
+**A2 in two pull requests (2026-12-15).** A2a is the package `rl_common/` with its tests; of the
+Brief 5 files only the rules of `redact.py` and `policy.py` move. A2b brings the rest of the Brief 5
+tree (`project45` at `a5f2244`: agent, evaluation, cases, recordings into `recordings/v1/`), switches
+its imports to `rl_common`, drops `schema.json` and adds `tools/migrate_v2.py`. Reason: A2a is the
+contract every later phase imports and is reviewed on its own; A2b moves about 300 files, recordings
+among them, which the security gate reads one by one. The A2 checkpoint above is A2b's.
+
+**A2a progress (2026-12-15).** Done by Claude and checked locally, without AWS:
+- [x] `rl_common/redact.py` and `rl_common/policy.py`: the Brief 5 rules unchanged (a diff against
+  `project45` differs in docstrings only), with the Brief 5 redaction tests.
+- [x] `rl_common/schema.py` (S1): JSON Schema 2020-12 with the nine fields and
+  `additionalProperties: false`. Choices made here, open to change by the owner:
+  - `alert` may be null, only in proposals migrated from Brief 5, whose cases name no alert.
+    Otherwise it matches `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`.
+  - The fixed runbook step names are `release_deleted_open_files` (`disk_full_deleted_open`) and
+    `rerun_backup_job` (`backup_stale`). The stand-in runbooks of A4 use exactly these names.
+  - `runbook_step` is null unless the class is `runbook_step`, and `revert_commit` is null unless the
+    class is `propose_pr`. A runbook or pull request answer may still leave them null, so a migrated
+    proposal stays valid. Kept from Brief 5: at least one evidence ID unless the cause is `none`.
+  - Found by a test: `$` in Python's `re`, and so in `jsonschema`, also matches before a final line
+    break, so `"<64 hex>\n"` passed as an evidence ID. The patterns end in `(?!\n)$`, which means the
+    same in Python and in ECMA-262. The handler's input checks (S5, A4) use `re.fullmatch`.
+- [x] `rl_common/evidence.py` (S2): redact, normalise line ends, cut, sha256 over the returned text.
+  Redaction runs before the cut, as in Brief 5, so a cut never keeps part of a secret; tests put the
+  example key at the line cap and at the head boundary. The text is never longer than 4,000
+  characters (head 2,900, one marker line, tail 1,000); a test over 300 random shapes checks it. The
+  lines carry no numbers any more: a proposal cites a whole result by its ID. `unknown_ids()` is the
+  "returned in this run" check of S2.
+- [x] `rl_common/errors.py` (S4): a closed set of eleven codes with their `retryable` flag, the codes
+  of S4, K1 and L1 plus `bad_input`, `bad_alert`, `unknown_tool` and `unavailable`. An unlisted code
+  raises, because it is a bug. Inner helpers raise `ToolError`; the entry point returns its body.
+- [x] T5 guard: one test parses every module and allows only the standard library at module level;
+  another imports them all in a fresh interpreter with `jsonschema`, `yaml`, `boto3` and `botocore`
+  blocked. `jsonschema` is imported inside `schema.validator()` only.
+- [x] `pytest.ini` lists the test folders once, and CI runs `python -m pytest` (paths `rl_common/**`
+  and `pytest.ini` added). `requirements-ci` gains `jsonschema` 4.26.0, pinned with hashes; each new
+  package has a wheel for Linux and Python 3.12.
+- [x] `python -m pytest`: 217 passed (182 in `rl_common/tests`, 35 in `tools/tests`).
 
 **A3. Buckets and evidence upload (brief step 4).**
 `infra/`: `rl-evidence-<ACCOUNT_ID>-eu-north-1` (prefixes `cases/`, `live/`) and
