@@ -11,8 +11,9 @@ engine. Everything happens in eu-north-1. In order:
      printed, so the output can be pasted into the chat or the plan as it is.
   2. Service Quotas: every Bedrock quota whose name mentions the model ("Nova Lite").
   3. One Converse call to the model, at most 16 output tokens.
-     STOP after 2 or 3 if an in-region quota of the model is zero or the call is throttled: only AWS
-     Support can change that, and nothing has been created yet.
+     STOP after 2 or 3 if an on-demand quota of the model is zero or the call is throttled: only AWS
+     Support can change that, and nothing has been created yet. Provisioned, batch, cross-region and
+     global quotas are printed but do not count: Brief 6 does not use them.
   4. Access Analyzer CheckAccessNotGranted on a small built-in policy: one check must PASS, one FAIL.
   5. A throw-away IAM role /rl/rl-probe-<hex>, trusted by bedrock-agentcore.amazonaws.com for this
      account and gateways named rl-probe-<hex>-* only. It has no permissions.
@@ -130,10 +131,15 @@ def status_or_gone(call: Callable[[], dict]) -> Callable[[], str]:
 
 
 def quota_stop(quotas: list[dict]) -> str | None:
-    """A reason to stop if an in-region quota of the model is zero. Cross-region quotas do not count."""
+    """A reason to stop if an on-demand quota of the model is zero.
+
+    Brief 6 calls the model on demand in this region only. Provisioned throughput ("model units per
+    provisioned model"), batch inference, cross-region and global quotas are not used, and a value of
+    0 there is the normal state of an account.
+    """
     for quota in quotas:
         name = quota.get("QuotaName", "")
-        if "cross-region" in name.lower() or "global" in name.lower():
+        if not name.lower().startswith("on-demand"):
             continue
         if quota.get("Value") == 0:
             return f"quota {name!r} is 0"

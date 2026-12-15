@@ -5,9 +5,9 @@ served as MCP tools. IAM decides which identity reaches which gateway. A Cedar p
 tool inputs are allowed. Both controls sit outside the model. Everything is built with Terraform,
 applied by the owner, and checked in GitHub Actions without AWS credentials.
 
-Status (2026-12-15): repository created and set up; `main` holds the skeleton. Phase A0 and the A1
-probe are on the branch `a0-permissions` (section 6, A0 and A1 progress). Next: the pull request, the
-owner runs the probe (A1), then applies `bootstrap/` after the merge.
+Status (2026-12-15): Phase A0 and the A1 probe are merged (pull request #1). The first probe run
+stopped on a quota the lab does not use; the probe is fixed (section 6, A1 progress). Next: the owner
+runs the probe again, then applies `bootstrap/`.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -275,7 +275,12 @@ role trusts only gateways named `rl-probe-<hex>-*` in this account. Every resour
 lab and deleted in `finally`, also after Ctrl+C; anything left is printed by name. The account ID is
 masked in the output. Exit 0 = all worked, 1 = a step failed, 3 = STOP. 12 tests with fake clients
 (no boto3, no AWS) cover the order of clean-up, the masking and both STOP paths.
-- [ ] Owner: `python tools/probe_ai.py --profile tf-admin`, paste the whole output into the chat.
+First run (2026-12-15, owner): STOP after step 2, nothing created. The cause was the probe, not the
+account: it counted "Model units per provisioned model" (provisioned throughput, 0 on every account
+that has not bought it) as a model quota. The quotas Brief 6 uses are fine: on-demand Nova Lite
+10 requests and 200,000 tokens per minute in eu-north-1. The probe now stops only on a zero
+**on-demand** quota; provisioned, batch, cross-region and global quotas are printed but do not count.
+- [ ] Owner: `python tools/probe_ai.py --profile tf-admin` again, paste the whole output into the chat.
 
 **A2. `rl_common` and schema 2 (brief steps 2 and 3).**
 Move `redact.py` and the policy table, add `schema.py` (S1), `evidence.py` (cut, redact, S2),
