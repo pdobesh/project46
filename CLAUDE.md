@@ -48,11 +48,19 @@ This repository is **public**. Every commit on every branch is published and sta
 
 ## AWS
 
-- Claude uses the read-only profile `default` for checks and for `terraform plan -lock=false` of
-  `bootstrap/`, and `rl-plan` (once it exists) for `infra/`.
+- Claude's AWS identity is the IAM user `claude-ro` (profile `default`, `ReadOnlyAccess`). Claude
+  uses it for checks and for `terraform plan -lock=false` of `bootstrap/`, and `rl-plan` (once it
+  exists) for `infra/`. The owner's identity for every write is `tf-admin`.
 - Owner-only, never Claude: `terraform apply`, `tools/apply.py`, `tools/probe_ai.py`, the profiles
   `tf-admin` and `rl-apply`, changes to `~/.aws/config`, the AWS console. `.claude/settings.json`
   denies these commands.
+- Claude never reads `~/.aws/credentials`, never prints a key or an `AWS_*` credential variable and
+  never runs `aws configure`; `.claude/settings.json` denies these too. To see which identity a
+  profile is, Claude calls `sts get-caller-identity`.
+- Commands for the owner are written for the shell they will run in. The Terminal panel of the
+  Claude app opens WSL bash: call Windows tools with `.exe` (`aws.exe`, `terraform.exe`, the venv
+  `python.exe`), and give a profile to a Windows tool for one command only:
+  `WSLENV=AWS_PROFILE AWS_PROFILE=<profile> terraform.exe ...`. Never `export` an admin profile.
 - Claude may make single test calls as `rl-triage` (smoke test, one case). A full live run or the live
   decision matrix is started only when the owner asks.
 - CI has **no** AWS access: no OIDC (the Free plan SCP forbids an OIDC provider), no `id-token: write`,

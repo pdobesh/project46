@@ -28,7 +28,27 @@
       "PowerShell(*--profile rl-apply*)",
       "PowerShell(*AWS_PROFILE*rl-apply*)",
       "PowerShell(*apply.py*)",
-      "PowerShell(*probe_ai*)"
+      "PowerShell(*probe_ai*)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.aws/sso/**)",
+      "Read(~/.aws/cli/cache/**)",
+      "Edit(~/.aws/**)",
+      "Bash(*.aws/credentials*)",
+      "Bash(*.aws\\credentials*)",
+      "Bash(*aws configure*)",
+      "Bash(*aws.exe configure*)",
+      "Bash(*AWS_ACCESS_KEY_ID*)",
+      "Bash(*AWS_SECRET_ACCESS_KEY*)",
+      "Bash(*AWS_SESSION_TOKEN*)",
+      "Bash(*AWS_SHARED_CREDENTIALS_FILE*)",
+      "PowerShell(*.aws/credentials*)",
+      "PowerShell(*.aws\\credentials*)",
+      "PowerShell(*aws configure*)",
+      "PowerShell(*aws.exe configure*)",
+      "PowerShell(*AWS_ACCESS_KEY_ID*)",
+      "PowerShell(*AWS_SECRET_ACCESS_KEY*)",
+      "PowerShell(*AWS_SESSION_TOKEN*)",
+      "PowerShell(*AWS_SHARED_CREDENTIALS_FILE*)"
     ]
   }
 }
