@@ -16,6 +16,11 @@ mock_provider "aws" {
   }
 }
 
+# The cases function's zip is built only before a real plan (tools/apply.py); see tool_gateway.tftest.hcl.
+variables {
+  cases_package = "tests/fixtures/package.placeholder"
+}
+
 run "buckets_equal_their_golden_files" {
   command = plan
 

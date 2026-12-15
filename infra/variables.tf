@@ -14,3 +14,20 @@ variable "project_tag" {
   type        = string
   default     = "aws-reliability-lab"
 }
+
+variable "cases_package" {
+  description = "Zip of the cases tool function, relative to infra/. tools/apply.py builds it from the checkout it applies."
+  type        = string
+  default     = "../build/lambda/rl-tool-cases.zip"
+
+  validation {
+    condition     = fileexists(var.cases_package)
+    error_message = "The function package is missing: run python tools/package_lambda.py cases first."
+  }
+}
+
+variable "mcp_version" {
+  description = "MCP protocol version of the gateways (decision T2). 2025-11-25 is the newest version of the initialize handshake: clients of either era accept it, and a 2026-07-28 client in auto mode falls back to it."
+  type        = string
+  default     = "2025-11-25"
+}

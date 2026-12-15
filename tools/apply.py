@@ -12,7 +12,10 @@ What it does, in order:
      the lock file, a provisioner, or a module from a non-local source. `terraform plan` runs as the
      apply identity before you confirm anything, so this check and pull request review are the
      defence against malicious code, not the plan summary.
-  5. terraform init (backend from backend.hcl, lock file read-only) and plan into a plan file.
+  5. Builds the module's Lambda packages with tools/package_lambda.py (infra: the cases function),
+     from this same checked checkout, so the zip that is applied is the merged code. The build runs
+     without any AWS_* variable: it needs no AWS and never sees the apply profile.
+     terraform init (backend from backend.hcl, lock file read-only) and plan into a plan file.
   6. Prints what the plan creates, changes, replaces and destroys. A plan that destroys or replaces
      anything is refused unless --allow-destroy is given.
   7. Asks you to type "apply", then applies exactly that plan file.
@@ -37,8 +40,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 MODULES = {
-    "bootstrap": {"profile": "tf-admin", "outputs_after_apply": ["aws_config_snippet"]},
-    "infra": {"profile": "rl-apply", "outputs_after_apply": []},
+    "bootstrap": {"profile": "tf-admin", "outputs_after_apply": ["aws_config_snippet"], "packages": []},
+    "infra": {"profile": "rl-apply", "outputs_after_apply": [], "packages": ["cases"]},
 }
 
 PLAN_FILE = "tfplan"
@@ -141,6 +144,18 @@ def refusal(summary: PlanSummary, allow_destroy: bool) -> str | None:
     return None
 
 
+def package_commands(module: str) -> list[list[str]]:
+    """The tools/package_lambda.py runs a module needs before its plan, with this script's Python."""
+    script = str(ROOT / "tools" / "package_lambda.py")
+    return [[sys.executable, script, function] for function in MODULES[module]["packages"]]
+
+
+def package_env(env: dict[str, str]) -> dict[str, str]:
+    """The environment of the package build: no AWS_* variable, so no profile and no credentials.
+    The build needs no AWS, and repository Python should not run with the apply identity at hand."""
+    return {key: value for key, value in env.items() if not key.upper().startswith("AWS_")}
+
+
 def run(cmd: list[str], cwd: Path, env: dict[str, str], capture: bool = False) -> subprocess.CompletedProcess:
     print("$ " + " ".join(cmd), flush=True)
     return subprocess.run(cmd, cwd=cwd, env=env, check=True, text=True, encoding="utf-8", capture_output=capture)
@@ -219,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
 
     plan_path = module_dir / PLAN_FILE
     try:
+        for command in package_commands(args.module):
+            run(command, ROOT, package_env(env))
         run([terraform, "init", "-input=false", "-reconfigure", "-backend-config=backend.hcl", "-lockfile=readonly"], module_dir, env)
         run([terraform, "plan", "-input=false", f"-out={PLAN_FILE}"], module_dir, env)
         shown = run([terraform, "show", "-json", PLAN_FILE], module_dir, env, capture=True)
