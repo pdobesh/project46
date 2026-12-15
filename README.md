@@ -12,7 +12,7 @@ written and checked locally; the owner runs the probe, then applies `bootstrap/`
 | `bootstrap/` | Every IAM role of the brief, applied by the owner as the admin identity |
 | `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
 | `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
-| `tools/` | `apply.py` (owner), `update_golden.py`, `check_golden.py` |
+| `tools/` | `apply.py` and `probe_ai.py` (owner), `update_golden.py`, `check_golden.py` |
 | `docs/adr/` | Architecture decisions |
 | `.github/workflows/` | `terraform.yml` and `python.yml`; neither has AWS access |
 
@@ -43,9 +43,10 @@ python -m pytest tools/tests
 python tools/check_golden.py       # Access Analyzer validation + IAM policy simulator on the golden files
 ```
 
-## Applying (owner only)
+## Probe and apply (owner only)
 
 ```powershell
+python tools/probe_ai.py --profile tf-admin   # Phase A1, before the first apply; account ID masked in the output
 python tools/apply.py bootstrap    # as tf-admin; prints the ~/.aws/config blocks afterwards
 python tools/apply.py infra        # as rl-apply (from Phase A3 on)
 ```
