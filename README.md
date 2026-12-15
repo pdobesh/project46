@@ -4,14 +4,15 @@ The triage agent's read-only evidence tools move behind two Amazon Bedrock Agent
 served as MCP tools. IAM decides which identity reaches which gateway; a Cedar policy decides which tool
 inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AWS Free plan account.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase A0 (permissions pull request) is
-written and checked locally; the owner runs the probe, then applies `bootstrap/`.
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` is applied (Phases A0 and
+A1); Phase A2a adds the shared package `rl_common/`. The plan's status line has the details.
 
 | Path | What |
 |---|---|
 | `bootstrap/` | Every IAM role of the brief, applied by the owner as the admin identity |
 | `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
 | `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
+| `rl_common/` | Shared by the tool functions, the agent and the evaluation: proposal schema 2, redaction, the policy table, evidence IDs, tool error bodies |
 | `tools/` | `apply.py` and `probe_ai.py` (owner), `update_golden.py`, `check_golden.py` |
 | `docs/adr/` | Architecture decisions |
 | `.github/workflows/` | `terraform.yml` and `python.yml`; neither has AWS access |
@@ -34,7 +35,7 @@ terraform init -backend=false
 terraform test                     # golden files, wildcard rules, trust policies
 cd ..
 python tools/update_golden.py      # after a policy change: rewrite the golden files, then review the diff
-python -m pytest tools/tests
+python -m pytest                   # the folders in pytest.ini: tools/tests, rl_common/tests
 ```
 
 ## Checks with the read-only profile (local)
