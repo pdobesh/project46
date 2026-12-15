@@ -7,7 +7,9 @@ applied by the owner, and checked in GitHub Actions without AWS credentials.
 
 Status (2026-12-15): Phase A0 is merged (pull request #1). Phase A1 passed: the probe created and
 deleted a gateway and a policy engine, and its answers close three open points (section 6, A1
-results). Next: the owner applies `bootstrap/`.
+results). The first bootstrap apply stopped on `rl-triage`, which `project45` had created that day.
+Next: `project45` hands the role over, `rl-triage` is imported here, and the owner applies again
+(section 6, "Bootstrap apply, first attempt").
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -25,7 +27,7 @@ section 12 says which step proves each one.
 | `reference-agentcore.md` is not in any folder under `C:\pokusy`. | The brief says to read it before writing Terraform. Owner: put it in `docs/`. Until then the sources at the end of this plan stand in for it. Re-check sections 3 and 7 against it before Phase A3. |
 | `project45` (Brief 5) has Phase 1 code only: `bootstrap/` for `rl-triage`, `redact.py`, `smoke.py`, `pricing.py`. There is no corpus, no Converse loop, no policy table, no schema, no recordings. | Session A step 8 (`agent/local.py`) and the migration script need Brief 5 Phases 2–3. The gateway itself (Phases A0–A6) does not. See section 2. |
 | `project43`, `project44` hold no code; `project45b` is empty. | No `rl-evidence` SSM document, no alert rules with `runbook_url`, no node, no pipeline. Section 2 names the stand-in for each. |
-| IAM has **no** `rl-*` role and no OIDC provider. The Free plan SCP denies `iam:CreateOpenIDConnectProvider`. | The `rl-triage` bootstrap of Brief 5 was never applied. `rl-plan` and `rl-apply` do not exist. GitHub Actions gets no AWS identity (decision G2). |
+| IAM has **no** `rl-*` role and no OIDC provider. The Free plan SCP denies `iam:CreateOpenIDConnectProvider`. | The `rl-triage` bootstrap of Brief 5 was never applied (changed on 2026-12-15: it was, and `rl-triage` is imported here; section 6). `rl-plan` and `rl-apply` do not exist. GitHub Actions gets no AWS identity (decision G2). |
 | The account has no EC2 instance, no Lambda function, no own SSM document, no `/rl/*` parameter and one bucket (the Terraform state). | Session A needs no node. In Session B every acceptance check also passes without a node; only the live happy path needs one (decision X3). |
 | `bedrock-agentcore-control list-gateways` and `list-policy-engines` answer with empty lists for `claude-ro`. | The service is reachable on this account. A list call does not prove that a create call works: the probe does (Phase A1). |
 | AgentCore Gateway, Policy in AgentCore and AgentCore Observability are available in Europe (Stockholm). Policy has been generally available since March 2026. "Amazon Bedrock Agent Core" is on the list of services for Free plan accounts. | Everything stays in `eu-north-1`, the only region the SCP allows. |
@@ -130,8 +132,9 @@ The AI never does these.
 - [ ] `tf-admin` works for Terraform (as in `project45`, section 3 there).
 - [ ] Run `python tools/probe_ai.py --profile tf-admin` (Phase A1). If it stops, stop.
 - [ ] Review the gitignored `bootstrap/terraform.tfvars` and `bootstrap/backend.hcl` (Claude wrote them on 2026-12-14: `claude-ro` as reader, `tf-admin` as the identity behind `rl-apply`, the shared state bucket, key `project46/bootstrap/terraform.tfstate`).
-- [ ] Do **not** apply `project45/bootstrap`: `rl-triage` is created here (section 2).
-- [ ] `python tools/apply.py bootstrap` (as `tf-admin`), then add the printed profile blocks `rl-plan`, `rl-apply`, `rl-triage` to `~/.aws/config`. The snippet already carries the `ca_bundle` from `terraform.tfvars`.
+- [x] ~~Do not apply `project45/bootstrap`~~: it was applied on 2026-12-15, so `rl-triage` is imported here (section 6, "Bootstrap apply, first attempt").
+- [ ] `project45/bootstrap`: `terraform state rm` of the four `rl-triage` resources (section 6).
+- [ ] `python tools/apply.py bootstrap` (as `tf-admin`), then add the printed profile blocks `rl-plan` and `rl-apply` to `~/.aws/config` (`rl-triage` is already there). The snippet already carries the `ca_bundle` from `terraform.tfvars`.
 - [ ] `python tools/apply.py infra` (as `rl-apply`) after each infra PR is merged.
 - [ ] Session B: run `tools/policy_matrix.py`, `tools/identity_check.py`, `tools/kill_switch.py off` and `on`.
 
@@ -255,8 +258,28 @@ delete the plan file. Write `terraform.yml`.
   the branch `a0-permissions`, so CI first runs on the pull request. Security gate on both commits:
   **PASS**.
 
-Repository and settings done on 2026-12-15 (section 4); next the branch is pushed and the pull request
-goes up.
+Repository and settings done on 2026-12-15 (section 4); pull request #1 merged the same day.
+
+**Bootstrap apply, first attempt (2026-12-15, owner).** Stopped with `EntityAlreadyExists` on
+`rl-triage`. `project45/bootstrap` had created that role at 12:00 UTC the same day (tags
+`Project = project45`, inline policy `invoke-one-model`, trust `claude-ro`), so the fact in section 0
+no longer held. Before the error the apply created the other four roles; they have no policy and no
+lock yet, so they grant nothing. Nothing else was written.
+Fix as decision I4 says: `bootstrap/imports.tf` imports the role, and `project45/bootstrap` stops
+managing it. `roles.tftest.hcl` overrides the imported role, because a mocked provider cannot import.
+A deliberate break (another `path` for `rl-triage`) still failed the golden test, and the test was
+green again after the revert. `terraform plan -lock=false` with the read-only profile: 1 to import,
+15 to add, 1 to change (`rl-triage`: description, tags, trust `Sid`; same principal), 0 to destroy.
+On apply, the exclusive lock removes `invoke-one-model`. The new `rl-triage` policy keeps the same
+`bedrock:InvokeModel` grant, so Brief 5 keeps working.
+- [ ] Owner, in `project45/bootstrap`, before the next apply here: remove the four resources from that
+  state (`terraform state rm aws_iam_role.triage aws_iam_role_policy.invoke_one_model
+  aws_iam_role_policies_exclusive.triage aws_iam_role_policy_attachments_exclusive.triage`), and
+  record in `project45` that `project46/bootstrap` owns `rl-triage` now. Without that, the next
+  project45 plan would try to create the role again.
+- [ ] Owner: `python tools/apply.py bootstrap` again, after this fix is merged. The `rl-triage` profile
+  is already in `~/.aws/config` from Brief 5: add only `rl-plan` and `rl-apply` from the printed
+  snippet.
 
 **A1. Probe (brief step 1, owner).**
 `tools/probe_ai.py`, boto3 only: Bedrock quotas for Nova Lite from Service Quotas; one Converse
