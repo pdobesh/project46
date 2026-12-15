@@ -204,6 +204,28 @@ run "dangerous_actions_stay_where_they_belong" {
     error_message = "On a create-time placeholder ARN only rl-apply may tag, only with Project = aws-reliability-lab and only the lab's three tag keys."
   }
 
+  # CreateGateway creates the gateway's workload identity with the caller's credentials (first infra
+  # apply, Phase A5). The action needs both resources of the request: the directory and the identity,
+  # which is named like the gateway ID. Nothing else may touch workload identities.
+  assert {
+    condition = alltrue(flatten([
+      for role, doc in output.role_documents : [
+        for name, policy in doc.inline_policies : [
+          for s in policy.Statement :
+          role == "rl-apply"
+          && toset(flatten([s.Action])) == toset(["bedrock-agentcore:CreateWorkloadIdentity"])
+          && toset(flatten([s.Resource])) == toset([
+            "arn:aws:bedrock-agentcore:eu-north-1:111122223333:workload-identity-directory/default",
+            "arn:aws:bedrock-agentcore:eu-north-1:111122223333:workload-identity-directory/default/workload-identity/rl-tools-*",
+          ])
+          if anytrue([for a in flatten([s.Action]) : strcontains(a, "WorkloadIdentity")])
+          || anytrue([for r in flatten([s.Resource]) : strcontains(r, ":workload-identity-directory/")])
+        ]
+      ]
+    ]))
+    error_message = "Only rl-apply may touch workload identities: CreateWorkloadIdentity in the default directory, for identities named rl-tools-*."
+  }
+
   # Only the live tool may ever send an SSM command (Session B). Today no role may.
   assert {
     condition = alltrue(flatten([

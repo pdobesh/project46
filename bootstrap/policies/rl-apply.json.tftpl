@@ -75,6 +75,15 @@
       }
     },
     {
+      "Sid": "AgentCoreGatewayWorkloadIdentity",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:CreateWorkloadIdentity",
+      "Resource": [
+        "arn:${partition}:bedrock-agentcore:${region}:${account_id}:workload-identity-directory/default",
+        "arn:${partition}:bedrock-agentcore:${region}:${account_id}:workload-identity-directory/default/workload-identity/rl-tools-*"
+      ]
+    },
+    {
       "Sid": "AgentCoreLabGateways",
       "Effect": "Allow",
       "Action": [

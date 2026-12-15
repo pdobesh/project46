@@ -695,18 +695,60 @@ If one appears, add exactly the named action in a new permissions PR.
   - `terraform test` in `bootstrap/`: 8 passed.
   - `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: 1 to change, the inline policy of
     `rl-apply`, by exactly that statement.
-- [ ] Not known yet:
-  - whether the real evaluation matches the simulator for `${*}`;
-  - whether it carries the request tags into the dependent `TagResource` check.
-  - If the next apply is denied the same action again, the fallback is a plain `gateway/*` with the
-    same conditions, in a new permissions PR.
-  - The next denial may instead be a workload identity action (A1 results).
+- [x] Not known yet, answered by the second apply:
+  - The real evaluation matches the simulator for `${*}`, and the request tags reach the dependent
+    `TagResource` check: `CreateGateway` passed.
   - Session B: `CreatePolicyEngine` with tags will probably need the same on `policy-engine/${*}`.
     It is added only when denied.
-- [ ] Owner: merge, `python tools/apply.py bootstrap` (as `tf-admin`), then
+- [x] Owner: merged as pull request #12, `python tools/apply.py bootstrap` (as `tf-admin`), then
   `python tools/apply.py infra` again.
-  - The infra plan should be `create 2` (gateway and target), with the log group and the function
-    unchanged.
+
+**A5 second apply (2026-12-15).**
+- Owner: `tools/apply.py infra` planned `create 2, update 0, replace 0, destroy 0` (gateway and
+  target).
+  - `CreateGateway` passed and the gateway got its ID, then went to `FAILED`: "Failed to create
+    gateway dependencies: … not authorized to perform: bedrock-agentcore:CreateWorkloadIdentity on
+    resource: …:workload-identity-directory/default/workload-identity/rl-tools-cases-<suffix>".
+  - The gateway creates its workload identity with the caller's credentials (the A1 risk). The
+    target was not created.
+- Claude checked read-only as `claude-ro`:
+  - one gateway `rl-tools-cases-<suffix>` in `FAILED` with that reason, no target and no workload
+    identity in the account;
+  - the plan of `infra/` as `rl-plan`: the gateway is tainted in the state, so the next apply
+    replaces it: 2 to add, 1 to destroy. `rl-apply` holds `DeleteGateway` on `gateway/rl-tools-*`.
+  - The plan of `bootstrap/` showed no change to the tag statement, so the bootstrap apply of
+    pull request #12 is live.
+- [x] Permissions fix (branch `a5-permissions-workload-identity`), one new statement
+  `AgentCoreGatewayWorkloadIdentity` in `rl-apply`:
+  - Grant: `bedrock-agentcore:CreateWorkloadIdentity` on
+    `workload-identity-directory/default` and
+    `workload-identity-directory/default/workload-identity/rl-tools-*`. No tag condition: it is
+    not known whether the gateway passes tags to its identity.
+  - Why the directory too: the Service Authorization Reference lists both `workload-identity*` and
+    `workload-identity-directory*` as required resources of this one action, so the identity alone
+    cannot succeed. The A1 note said "the directory, if the denial names it"; this adds it now, to
+    save an apply round. It does not widen the grant: IAM must allow both resources of the request,
+    and the identity must be named `rl-tools-*`.
+  - IAM policy simulator, run as `claude-ro`: `CreateWorkloadIdentity` is allowed on the directory
+    `default` and on `rl-tools-*` identities in it, denied on another name or another directory;
+    `DeleteWorkloadIdentity` is denied everywhere.
+  - Golden file `rl-apply.json` changed in the same PR. `roles.tftest.hcl` has a new assert: only
+    `rl-apply` may name a workload identity action or resource, and only this statement. Widening
+    the identity to `workload-identity/*` fails two runs.
+  - `terraform test` in `bootstrap/`: 8 passed. `terraform plan -lock=false` of `bootstrap/` as
+    `claude-ro`: 1 to change, the inline policy of `rl-apply`, by exactly that statement.
+- [ ] Not known yet, each fixed by a permissions PR with exactly the denied action:
+  - whether deleting the failed gateway needs more than `DeleteGateway` (it has no identity yet);
+  - whether `CreateWorkloadIdentity` gets tags and so needs `TagResource` on the identity (the
+    reference lists it as a dependent action);
+  - whether a later destroy needs `DeleteWorkloadIdentity` (A1: `DeleteGateway` removes the
+    identity).
+- [ ] Owner: merge, `python tools/apply.py bootstrap` (as `tf-admin`), then
+  `python tools/apply.py infra --allow-destroy`.
+  - The infra plan should be `create 1, update 0, replace 1, destroy 0`: the failed gateway is
+    replaced (the only reason for `--allow-destroy`) and the target is created. Check that the one
+    replaced resource is `module.cases_gateway.aws_bedrockagentcore_gateway.this`; anything else
+    replaced or destroyed means stop.
   - Claude then reads the gateway, the target and the function as `claude-ro` and checks that a new
     plan shows no changes.
 
