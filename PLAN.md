@@ -10,9 +10,9 @@ deleted a gateway and a policy engine, and its answers close three open points (
 results). `bootstrap/` is applied: five roles, `rl-triage` taken over from `project45`, every role
 checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A2 is done in two
 pull requests: A2a, the package `rl_common/` with schema 2 (merged), and A2b, the Brief 5 tree on
-schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"), both merged. Phase A3 (buckets and
-evidence upload) is written and planned; it waits for merge, the owner's apply and the upload
-(section 6, "A3 progress").
+schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"), both merged. Phase A3 is done: the
+two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied"). Next: A4, the tool
+functions.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -139,8 +139,10 @@ The AI never does these.
 - [x] `project45/bootstrap`: `terraform state rm` of the four `rl-triage` resources (section 6).
 - [x] `python tools/apply.py bootstrap` (as `tf-admin`), 2026-12-15.
 - [x] Add the printed profile blocks `rl-plan` and `rl-apply` to `~/.aws/config` (`rl-triage` is already there). The snippet already carries the `ca_bundle` from `terraform.tfvars`. Done 2026-12-15: each profile answers `sts get-caller-identity` with its assumed role.
-- [ ] `python tools/apply.py infra` (as `rl-apply`) after each infra PR is merged.
-- [ ] After the A3 apply: `python tools/upload_evidence.py --all` (as `rl-apply`, its default).
+- [ ] `python tools/apply.py infra` (as `rl-apply`) after each infra PR is merged. Done for A3
+  (pull request #8), 2026-12-15.
+- [x] After the A3 apply: `python tools/upload_evidence.py --all` (as `rl-apply`, its default),
+  2026-12-15.
 - [ ] Session B: run `tools/policy_matrix.py`, `tools/identity_check.py`, `tools/kill_switch.py off` and `on`.
 
 ### GitHub
@@ -473,7 +475,8 @@ named.
   the role policies in `bootstrap/`):
   - both: `DenyInsecureTransport`, every request without TLS. It is a Deny of `s3:*`, the one
     wildcard action in the repository. CLAUDE.md's rule "no wildcard in an action" is written for
-    role policies; a wildcard in a Deny widens the denial. **Owner: confirm or reject this reading.**
+    role policies; a wildcard in a Deny widens the denial. The owner confirmed this reading on
+    2026-12-15. CLAUDE.md is unchanged; the infra test allows `s3:*` only in this statement.
   - `rl-evidence`: `DenyWritesOutsideTheEvidenceKeys`, a `PutObject` Deny with `NotResource`
     `cases/c???/*.txt` and `live/*.txt`. Added beyond the brief: the checkpoint "only `.txt` keys"
     then holds for every writer, not only for the upload script.
@@ -502,11 +505,24 @@ named.
 - [x] `terraform plan -lock=false` as `rl-plan` against the account (state key empty): 11 to add,
   0 to change, 0 to destroy; tags as above. The gitignored `infra/backend.hcl` was made from
   `bootstrap/backend.hcl` with only the key changed.
-- [ ] Not checked before the apply: whether the provider needs an S3 action that `rl-apply` lacks,
-  for example `s3:TagResource` if it tags in `CreateBucket`. A denial in the apply gets a
-  permissions pull request with exactly that action, as section 7 says.
-- [ ] Owner: merge, `python tools/apply.py infra`, then `python tools/upload_evidence.py --all`.
-  Claude then lists the bucket as `rl-plan` for the checkpoint.
+- [x] Not checked before the apply: whether the provider needs an S3 action that `rl-apply` lacks.
+  It did not: the apply had no permission error.
+- [x] Owner: merged as pull request #8, `python tools/apply.py infra`, then
+  `python tools/upload_evidence.py --all`.
+
+**A3 applied (2026-12-15).**
+- Owner: `tools/apply.py infra` as `rl-apply`: plan `create 11, update 0, replace 0, destroy 0`,
+  "Apply complete! Resources: 11 added, 0 changed, 0 destroyed", no permission error. Then
+  `tools/upload_evidence.py --all`: "75 files uploaded; the bucket holds 75 keys, 0 outside
+  cases/c<NNN>/<profile>.txt and live/<sha256>.txt".
+- Claude, read-only as `rl-plan`, without Terraform:
+  - The evidence bucket holds exactly the 75 keys `cases/c001`–`c015` × five profiles: none outside
+    the pattern, none with a case name. Each object's size and ETag (MD5) equal the case file in
+    Git that `cases/case_map.yaml` names for it.
+  - Both buckets, read from S3: public access block, encryption, ownership, versioning, policy and
+    tags equal their golden files (with the account put in for 111122223333).
+- `terraform plan -lock=false` as `rl-plan`: "No changes".
+- *Checkpoint met:* the bucket lists only `.txt` keys under `cases/c0NN/`; no case name in a key.
 
 **A4. Tool functions (brief step 6).**
 `gateway/functions/cases/handler.py` with both tools, input checks (S5), cut, redaction, evidence
