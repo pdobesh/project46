@@ -12,10 +12,11 @@ checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A
 pull requests: A2a, the package `rl_common/` with schema 2 (merged), and A2b, the Brief 5 tree on
 schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"), both merged. Phase A3 is done: the
 two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied"). Phase A4, the tool
-function of the cases gateway, is merged (section 6, "A4 progress"). Phase A5, the module
-`tool-gateway` with the cases gateway, is merged (pull request #11). Its first apply created the
-function and its log group and stopped at `CreateGateway` on a missing tag permission; the fix is a
-permissions pull request (section 6, "A5 first apply").
+function of the cases gateway, is merged (section 6, "A4 progress"). Phase A5 is done: the module
+`tool-gateway` with the cases gateway (pull request #11) is applied after two permissions pull
+requests (#12 tagging on create, #13 the gateway's workload identity); the gateway and its target
+are `READY` and a new plan shows no changes (section 6, "A5 applied"). Next: A6, the MCP client
+and the smoke test.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -737,20 +738,40 @@ If one appears, add exactly the named action in a new permissions PR.
     the identity to `workload-identity/*` fails two runs.
   - `terraform test` in `bootstrap/`: 8 passed. `terraform plan -lock=false` of `bootstrap/` as
     `claude-ro`: 1 to change, the inline policy of `rl-apply`, by exactly that statement.
-- [ ] Not known yet, each fixed by a permissions PR with exactly the denied action:
-  - whether deleting the failed gateway needs more than `DeleteGateway` (it has no identity yet);
-  - whether `CreateWorkloadIdentity` gets tags and so needs `TagResource` on the identity (the
-    reference lists it as a dependent action);
-  - whether a later destroy needs `DeleteWorkloadIdentity` (A1: `DeleteGateway` removes the
-    identity).
-- [ ] Owner: merge, `python tools/apply.py bootstrap` (as `tf-admin`), then
+- [x] Not known yet, answered by the third apply:
+  - Deleting the failed gateway needed only `DeleteGateway`.
+  - `CreateWorkloadIdentity` needed no `TagResource` on the identity: nothing was denied.
+  - Still open: whether destroying a working gateway needs `DeleteWorkloadIdentity` (A1:
+    `DeleteGateway` removes the identity). The first destroy will show it.
+- [x] Owner: merged as pull request #13, `python tools/apply.py bootstrap` (as `tf-admin`), then
   `python tools/apply.py infra --allow-destroy`.
-  - The infra plan should be `create 1, update 0, replace 1, destroy 0`: the failed gateway is
-    replaced (the only reason for `--allow-destroy`) and the target is created. Check that the one
-    replaced resource is `module.cases_gateway.aws_bedrockagentcore_gateway.this`; anything else
-    replaced or destroyed means stop.
-  - Claude then reads the gateway, the target and the function as `claude-ro` and checks that a new
-    plan shows no changes.
+
+**A5 applied (2026-12-15).** *Checkpoint passed* after two permissions pull requests.
+- Owner: `tools/apply.py infra --allow-destroy` as `rl-apply`.
+  - The plan was `create 1, update 0, replace 1, destroy 0`. The replaced resource was the failed
+    gateway; the created one was the target.
+  - "Apply complete! Resources: 2 added, 0 changed, 1 destroyed", with no permission error. The
+    gateway was created in 2 s and the target in 2 s.
+- Claude checked read-only as `claude-ro`:
+  - The account has one gateway, `rl-tools-cases-<suffix>`, in `READY`.
+    - `AWS_IAM`, MCP, supported versions `["2025-11-25"]`, role `rl/rl-gateway-cases`.
+    - No `exceptionLevel`, no policy engine, no interceptor and no authorizer configuration.
+    - Tags `Project`, `Repo` and `ManagedBy`.
+  - Its workload identity is
+    `workload-identity-directory/default/workload-identity/rl-tools-cases-<suffix>`, named like the
+    gateway ID. It is the only one in the account.
+  - The target `cases` is `READY`.
+    - Credential provider `GATEWAY_IAM_ROLE`, function `rl-tool-cases`.
+    - Tool `get_evidence`: properties `pod`, `profile`, `source`; required `profile`, `source`.
+    - Tool `get_runbook`: properties `alert`, `source`; both required.
+  - The function is `Active`, its code hash is the zip's, and it has no resource policy.
+  - `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: no changes, so both new statements
+    are live.
+  - `terraform plan -lock=false -detailed-exitcode` of `infra/` as `rl-plan`: "No changes", exit 0.
+- Not in Git: the gateway ID, URL and target ID. A6 reads them from the state with
+  `terraform output cases_gateway`.
+- Session B: `CreatePolicyEngine` with tags will probably need `TagResource` on
+  `policy-engine/${*}`, the same pattern as #12. It is added only when denied.
 
 **A6. MCP client and smoke test (brief step 7).**
 `agent/mcp_client.py`: `aws_iam_streamablehttp_client(endpoint, aws_region="eu-north-1",
@@ -924,7 +945,7 @@ are in use.
 | Point | How it is resolved |
 |---|---|
 | **RESOLVED** create calls for gateway and engine on the Free plan | Probe 2026-12-15: both created, READY and ACTIVE, and deleted (A1 results). |
-| **RESOLVED** whether `CreateGateway` also creates a workload identity | It does, and `DeleteGateway` removes it. The documentation lists no identity action for either call, so `rl-apply` gets none now; a denial in the first `infra/` apply adds exactly the denied action (A1 results). |
+| **RESOLVED** whether `CreateGateway` also creates a workload identity | It does, and `DeleteGateway` removes it (A1 results). The gateway creates it with the caller's credentials: the first `infra/` applies were denied `TagResource` on `gateway/*` and then `CreateWorkloadIdentity`, and `rl-apply` got exactly those in pull requests #12 and #13 (section 6, "A5 first apply" and "A5 second apply"). |
 | **RESOLVED** gateway and engine ID formats (`<name>-<suffix>`) behind the patterns of decision I3 | Both are `<name>-<10 characters>`; the patterns stay (A1 results). |
 | **OPEN** `principal.id`: role ARN or session ARN | First `LOG_ONLY` span, Phase B5 (C4). |
 | **OPEN** one engine on two gateways | Phase B3; fallback two engines, `rl_tools_cases` and `rl_tools_live`. |
