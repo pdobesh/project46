@@ -18,6 +18,10 @@ NOVA_QUOTAS = [
     {"QuotaName": "On-demand model inference requests per minute for Amazon Nova Lite", "Value": 100.0, "Adjustable": True},
     {"QuotaName": "Cross-region model inference tokens per minute for Amazon Nova Lite", "Value": 0.0, "Adjustable": True},
     {"QuotaName": "On-demand model inference requests per minute for Amazon Nova Pro", "Value": 0.0, "Adjustable": True},
+    # Names as a real account lists them (2026-12-15): 0 is the normal value for provisioned throughput.
+    {"QuotaName": "Model units per provisioned model for the 300k context length variant for Amazon Nova Lite", "Value": 0.0, "Adjustable": True},
+    {"QuotaName": "Model units per provisioned model for the 24k context length variant for Amazon Nova Lite ", "Value": 0.0, "Adjustable": True},
+    {"QuotaName": "On-demand model inference tokens per minute for Amazon Nova Lite", "Value": 200000.0, "Adjustable": False},
 ]
 
 
@@ -184,9 +188,17 @@ def test_what_cannot_be_deleted_is_listed(capsys):
     assert fakes.roles == set() and fakes.engines == {}
 
 
-def test_quota_stop_ignores_cross_region_and_other_models():
+def test_quota_stop_counts_only_on_demand_quotas():
     assert probe.quota_stop([q for q in NOVA_QUOTAS if "Nova Lite" in q["QuotaName"]]) is None
-    assert probe.quota_stop([{"QuotaName": "Tokens per minute for Amazon Nova Lite", "Value": 0}]) is not None
+    zero_tokens = {"QuotaName": "On-demand model inference tokens per minute for Amazon Nova Lite", "Value": 0}
+    assert probe.quota_stop([zero_tokens]) == f"quota {zero_tokens['QuotaName']!r} is 0"
+    for not_used in (
+        "Model units per provisioned model for the 300k context length variant for Amazon Nova Lite",
+        "Cross-region model inference requests per minute for Amazon Nova Lite",
+        "Global cross-region model inference tokens per minute for Amazon Nova Lite",
+        "Sum of in-progress and submitted batch inference jobs using a base model for Nova Lite V1",
+    ):
+        assert probe.quota_stop([{"QuotaName": not_used, "Value": 0}]) is None, not_used
     assert probe.quota_stop([]) is None
 
 
