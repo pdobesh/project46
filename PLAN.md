@@ -5,8 +5,9 @@ served as MCP tools. IAM decides which identity reaches which gateway. A Cedar p
 tool inputs are allowed. Both controls sit outside the model. Everything is built with Terraform,
 applied by the owner, and checked in GitHub Actions without AWS credentials.
 
-Status: Phase A0 written and checked locally on 2026-12-14 (section 6, A0 progress); nothing
-committed yet. Next: the owner creates the repository, runs the probe (A1), then applies `bootstrap/`.
+Status (2026-12-15): Phase A0 and the A1 probe are committed locally on `main` and `a0-permissions`
+(section 6, A0 and A1 progress); nothing pushed yet. Next: the owner creates the repository, the pull
+request goes up, the owner runs the probe (A1), then applies `bootstrap/` after the merge.
 Working folder: `C:\pokusy\project46`.
 Repository: not created yet. Planned: `pdobesh/project46`, **public**, same rules as `project45`.
 
@@ -240,10 +241,12 @@ delete the plan file. Write `terraform.yml`.
   - `.gitignore` also covers `*.tfvars.json`, `*.auto.tfvars.json`, `.terraformrc`, `terraform.rc`
     and JSON plan files.
   - What is left for the owner is in section 4 ("Security").
-- [ ] First commits (owner's go-ahead): the skeleton on `main`, `bootstrap/` and the tools on a
-  branch for the permissions pull request.
+- [x] First commits (2026-12-15): the skeleton on `main`; `bootstrap/`, the tools and both workflows on
+  the branch `a0-permissions`, so CI first runs on the pull request. Security gate on both commits:
+  **PASS**.
 
-Owner, to finish A0: create the repository and settings (section 4), then the pull request goes up.
+Owner, to finish A0: create the repository and settings (section 4); then `main` and the branch are
+pushed and the pull request goes up.
 
 **A1. Probe (brief step 1, owner).**
 `tools/probe_ai.py`, boto3 only: Bedrock quotas for Nova Lite from Service Quotas; one Converse
@@ -253,6 +256,16 @@ call; create a throw-away role that trusts `bedrock-agentcore.amazonaws.com`, cr
 gateway ID, the gateway URL and the MCP versions the service accepted.
 *Checkpoint:* gateway and engine created and deleted. Quota zero or a throttled first call: stop,
 only AWS Support can help. Then the owner applies `bootstrap/`.
+
+**A1 progress (2026-12-15).** `tools/probe_ai.py` written (on `a0-permissions`), not run. Beyond the
+list above it answers three OPEN points of section 12: whether gateway and engine IDs are
+`<name>-<suffix>`, whether `CreateGateway` creates a workload identity, and which MCP versions the
+service accepts (one `CreateGateway` with an impossible version, expected to fail). The throw-away
+role trusts only gateways named `rl-probe-<hex>-*` in this account. Every resource is tagged like the
+lab and deleted in `finally`, also after Ctrl+C; anything left is printed by name. The account ID is
+masked in the output. Exit 0 = all worked, 1 = a step failed, 3 = STOP. 12 tests with fake clients
+(no boto3, no AWS) cover the order of clean-up, the masking and both STOP paths.
+- [ ] Owner: `python tools/probe_ai.py --profile tf-admin`, paste the whole output into the chat.
 
 **A2. `rl_common` and schema 2 (brief steps 2 and 3).**
 Move `redact.py` and the policy table, add `schema.py` (S1), `evidence.py` (cut, redact, S2),
