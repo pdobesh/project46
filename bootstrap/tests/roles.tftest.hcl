@@ -18,12 +18,6 @@ mock_provider "aws" {
   }
 }
 
-# imports.tf imports rl-triage, and a mocked provider cannot import. The override stands in for the
-# imported state; the planned role still comes from the configuration, so the checks below see it.
-override_resource {
-  target = aws_iam_role.this["rl-triage"]
-}
-
 variables {
   reader_principal_arns = ["arn:aws:iam::111122223333:user/reader"]
   apply_principal_arns  = ["arn:aws:iam::111122223333:user/admin"]

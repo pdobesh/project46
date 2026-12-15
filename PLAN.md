@@ -7,9 +7,8 @@ applied by the owner, and checked in GitHub Actions without AWS credentials.
 
 Status (2026-12-15): Phase A0 is merged (pull request #1). Phase A1 passed: the probe created and
 deleted a gateway and a policy engine, and its answers close three open points (section 6, A1
-results). The first bootstrap apply stopped on `rl-triage`, which `project45` had created that day.
-Next: `project45` hands the role over, `rl-triage` is imported here, and the owner applies again
-(section 6, "Bootstrap apply, first attempt").
+results). `bootstrap/` is applied: five roles, `rl-triage` taken over from `project45`, every role
+checked against its golden file in IAM (section 6, "Bootstrap applied"). Next: Phase A2.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -133,8 +132,9 @@ The AI never does these.
 - [ ] Run `python tools/probe_ai.py --profile tf-admin` (Phase A1). If it stops, stop.
 - [ ] Review the gitignored `bootstrap/terraform.tfvars` and `bootstrap/backend.hcl` (Claude wrote them on 2026-12-14: `claude-ro` as reader, `tf-admin` as the identity behind `rl-apply`, the shared state bucket, key `project46/bootstrap/terraform.tfstate`).
 - [x] ~~Do not apply `project45/bootstrap`~~: it was applied on 2026-12-15, so `rl-triage` is imported here (section 6, "Bootstrap apply, first attempt").
-- [ ] `project45/bootstrap`: `terraform state rm` of the four `rl-triage` resources (section 6).
-- [ ] `python tools/apply.py bootstrap` (as `tf-admin`), then add the printed profile blocks `rl-plan` and `rl-apply` to `~/.aws/config` (`rl-triage` is already there). The snippet already carries the `ca_bundle` from `terraform.tfvars`.
+- [x] `project45/bootstrap`: `terraform state rm` of the four `rl-triage` resources (section 6).
+- [x] `python tools/apply.py bootstrap` (as `tf-admin`), 2026-12-15.
+- [ ] Add the printed profile blocks `rl-plan` and `rl-apply` to `~/.aws/config` (`rl-triage` is already there). The snippet already carries the `ca_bundle` from `terraform.tfvars`.
 - [ ] `python tools/apply.py infra` (as `rl-apply`) after each infra PR is merged.
 - [ ] Session B: run `tools/policy_matrix.py`, `tools/identity_check.py`, `tools/kill_switch.py off` and `on`.
 
@@ -272,14 +272,35 @@ green again after the revert. `terraform plan -lock=false` with the read-only pr
 15 to add, 1 to change (`rl-triage`: description, tags, trust `Sid`; same principal), 0 to destroy.
 On apply, the exclusive lock removes `invoke-one-model`. The new `rl-triage` policy keeps the same
 `bedrock:InvokeModel` grant, so Brief 5 keeps working.
-- [ ] Owner, in `project45/bootstrap`, before the next apply here: remove the four resources from that
-  state (`terraform state rm aws_iam_role.triage aws_iam_role_policy.invoke_one_model
-  aws_iam_role_policies_exclusive.triage aws_iam_role_policy_attachments_exclusive.triage`), and
-  record in `project45` that `project46/bootstrap` owns `rl-triage` now. Without that, the next
-  project45 plan would try to create the role again.
-- [ ] Owner: `python tools/apply.py bootstrap` again, after this fix is merged. The `rl-triage` profile
-  is already in `~/.aws/config` from Brief 5: add only `rl-plan` and `rl-apply` from the printed
-  snippet.
+- [x] Owner, in `project45/bootstrap`: the four resources removed from that state with
+  `terraform state rm` (2026-12-15, "Successfully removed 4 resource instance(s)").
+- [ ] Owner: record in `project45` that `project46/bootstrap` owns `rl-triage` now (replace its four
+  resources with `removed` blocks or delete them). Until then, a project45 plan would try to create
+  the role again.
+- [x] Owner: `python tools/apply.py bootstrap` again after pull request #3 (2026-12-15): applied.
+- [ ] Owner: add `rl-plan` and `rl-apply` from the printed snippet to `~/.aws/config`. `rl-triage` is
+  already there from Brief 5.
+
+**Bootstrap applied (2026-12-15).** Checked by Claude, read-only (`claude-ro`):
+- `terraform plan -lock=false`: no changes.
+- IAM itself, without Terraform: each of the five roles equals its golden file (path, session length,
+  inline policy, exclusive lists, no managed policy, trust shape). The trust principals are
+  `claude-ro` for `rl-plan` and `rl-triage`, the owner's admin user for `rl-apply`, and the services
+  for the two `/rl/` roles. `rl-triage` has only the `rl-triage` policy; `invoke-one-model` is gone.
+  The tags are the lab's on all five.
+- IAM policy simulator on the deployed roles, with `aws:RequestedRegion = eu-north-1`: 10 of 10 as
+  expected. Allowed: `rl-triage` on Nova Lite and on `gateway/rl-tools-cases-*`. Denied by the role
+  policy itself (`implicitDeny`, not by the SCP): Nova Pro, the live gateway, `ssm:SendCommand`,
+  `rl-apply` `iam:CreateRole` and `iam:PutRolePolicy`, `s3:PutObject` for `rl-plan` and
+  `rl-tool-cases`, and `rl-gateway-cases` invoking `rl-tool-live`. Lesson: without the region context
+  the simulator assumes another region, and the Free plan SCP turns every answer into `explicitDeny`.
+  Any `SimulatePrincipalPolicy` check on a deployed role (`identity_check.py`, decision P2) must pass
+  `aws:RequestedRegion`. `check_golden.py` uses `SimulateCustomPolicy` on the documents, where no SCP
+  applies.
+- One Converse call as `rl-triage`, assumed from `claude-ro`: 10 tokens, OK. Brief 5 keeps working
+  after the takeover.
+- `bootstrap/imports.tf` and its test override are removed again. The role is in this state now,
+  and `terraform test` (8 of 8) and the plan (no changes) agree.
 
 **A1. Probe (brief step 1, owner).**
 `tools/probe_ai.py`, boto3 only: Bedrock quotas for Nova Lite from Service Quotas; one Converse
