@@ -5,7 +5,8 @@ served as MCP tools. IAM decides which identity reaches which gateway; a Cedar p
 inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AWS Free plan account.
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` is applied (Phases A0 and
-A1); Phase A2a adds the shared package `rl_common/`. The plan's status line has the details.
+A1); Phase A2 adds the shared package `rl_common/` and moves the Brief 5 agent onto proposal schema 2.
+The plan's status line has the details.
 
 | Path | What |
 |---|---|
@@ -13,7 +14,11 @@ A1); Phase A2a adds the shared package `rl_common/`. The plan's status line has 
 | `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
 | `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
 | `rl_common/` | Shared by the tool functions, the agent and the evaluation: proposal schema 2, redaction, the policy table, evidence IDs, tool error bodies |
-| `tools/` | `apply.py` and `probe_ai.py` (owner), `update_golden.py`, `check_golden.py` |
+| `agent/` | The Brief 5 triage agent on schema 2: Converse loop (`local.py`), evidence tools, answer checks, Bedrock record and replay |
+| `evals/` | Evaluation runs, metrics, gates against `evals/baseline.json`, the CI replay step, baseline rules, injection check |
+| `cases/`, `casegen/` | 15 synthetic cases and the generator that builds them from `casegen/specs/` |
+| `recordings/v1/`, `results/agent/v1/` | The Brief 5 live run: recordings as recorded, results migrated to schema 2 |
+| `tools/` | `apply.py` and `probe_ai.py` (owner), `update_golden.py`, `check_golden.py`, `migrate_v2.py` |
 | `docs/adr/` | Architecture decisions |
 | `.github/workflows/` | `terraform.yml` and `python.yml`; neither has AWS access |
 
@@ -35,7 +40,10 @@ terraform init -backend=false
 terraform test                     # golden files, wildcard rules, trust policies
 cd ..
 python tools/update_golden.py      # after a policy change: rewrite the golden files, then review the diff
-python -m pytest                   # the folders in pytest.ini: tools/tests, rl_common/tests
+python -m casegen.build --check    # the cases match their specs
+python -m pytest                   # the folders in pytest.ini
+python -m evals.ci                 # replay the latest recordings and gate them (archive only until Phase A7)
+python tools/migrate_v2.py --check # nothing left on proposal schema 1
 ```
 
 ## Checks with the read-only profile (local)

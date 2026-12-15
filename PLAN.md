@@ -8,9 +8,9 @@ applied by the owner, and checked in GitHub Actions without AWS credentials.
 Status (2026-12-15): Phase A0 is merged (pull request #1). Phase A1 passed: the probe created and
 deleted a gateway and a policy engine, and its answers close three open points (section 6, A1
 results). `bootstrap/` is applied: five roles, `rl-triage` taken over from `project45`, every role
-checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A2 is split in
-two: A2a, the package `rl_common/` with schema 2, is done (section 6, "A2a progress"). Next: A2b, the
-Brief 5 tree and the migration.
+checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A2 is done in two
+pull requests: A2a, the package `rl_common/` with schema 2 (merged), and A2b, the Brief 5 tree on
+schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"). Next: A3, the buckets.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -167,7 +167,7 @@ The AI never does these.
 
 ```
 .
-├── .github/workflows/        terraform.yml  python.yml  triage.yml (from Brief 5)
+├── .github/workflows/        terraform.yml  python.yml (holds Brief 5's triage.yml since A2b)
 ├── bootstrap/                owner applies as tf-admin
 │   ├── roles.tf  transaction_search.tf  variables.tf  outputs.tf  backend.hcl.example
 │   ├── policies/<role>.json.tftpl          one file per role
@@ -184,7 +184,10 @@ The AI never does these.
 │   └── tests/                decision_matrix.yaml  rendered/*.cedar  expected_tools.yaml  test_*.py
 ├── rl_common/                schema.py  policy.py  redact.py  evidence.py  errors.py
 ├── agent/                    local.py  mcp_client.py  (Converse loop from Brief 5)
-├── evals/  cases/            from Brief 5; cases/case_map.yaml maps c001… to drills, never uploaded
+│                             answer.py  tools.py  corpus.py  bedrock.py  pricing.py  smoke.py
+├── evals/  cases/  casegen/  from Brief 5; cases/case_map.yaml maps c001… to drills, never uploaded
+├── recordings/v1/            Brief 5's live run, schema 1, kept as it was recorded
+├── results/agent/v1/         its results, migrated to schema 2 by tools/migrate_v2.py
 ├── tools/                    probe_ai.py  apply.py  update_golden.py  check_golden.py
 │                             upload_evidence.py  package_lambda.py
 │                             build_runbook_map.py  migrate_v2.py  policy_matrix.py
@@ -402,6 +405,51 @@ among them, which the security gate reads one by one. The A2 checkpoint above is
   and `pytest.ini` added). `requirements-ci` gains `jsonschema` 4.26.0, pinned with hashes; each new
   package has a wheel for Linux and Python 3.12.
 - [x] `python -m pytest`: 217 passed (182 in `rl_common/tests`, 35 in `tools/tests`).
+
+**A2b progress (2026-12-15).** Done by Claude and checked locally, without AWS:
+- [x] The Brief 5 tree (`project45` at `a5f2244`) moved as packages: `agent/` (`agent.py` became
+  `local.py`, `evidence.py` became `corpus.py`), `evals/`, `casegen/`, `cases/`, the recordings into
+  `recordings/v1/2026-12-15/` and the results into `results/agent/v1/2026-12-15.json`. Imports are
+  package imports; redaction, the policy table and evidence preparation come from `rl_common`.
+  Brief 5's `schema.json` is gone: `rl_common.schema` is the one schema.
+- [x] The agent speaks schema 2. A tool result is the S4 body `{text, evidence_id, truncated}`;
+  `report_triage` takes the schema 2 fields except `schema_version` and `alert`, which the code sets
+  (as `source`, S3). A report that carries either is a schema violation, never overwritten. The
+  prompt asks for evidence IDs and names the two runbook steps. The Brief 5 violation
+  `evidence_ref` is now `evidence_id`, and its count `evidence_ids_valid`. The baseline rules cite
+  the ID of every result in which a rule matched a line.
+- [x] `tools/migrate_v2.py` (idempotent, `--check`) rewrote 17 files: 15 `expected.json` (gain
+  `schema_version`; the graded fields stay `root_cause` and `action_class`), `evals/baseline.json`
+  (count renamed, `from_results` points at the archive) and the 105 stored proposals. Not repaired:
+  a Brief 5 reference becomes the evidence ID of its case text only if Brief 5 accepted it (tool
+  returned in that run, every line inside the numbered text). The 6 references Brief 5 rejected stay
+  as they were and fail schema 2. The Brief 5 line count is a frozen copy; a test checks it against
+  the six returned ranges Brief 5 wrote into its violations, one of them a cut file. The script stops
+  without writing if one of its verdicts differs from the recorded one.
+- [x] The schema 2 checks, run again on the migrated proposals with the IDs each run returned, give
+  every recorded result: 79 accepted, 6 policy, 6 rejected (now a schema error), 14 model errors
+  without a proposal. The 15 migrated baseline answers equal what the schema 2 rules return.
+- [x] The recordings stay untouched: they are what the model said, and their request hashes no
+  longer match, because the prompt and the tools changed. `evals.ci` treats them as an archive
+  until the first schema 2 run (A7): it checks that the baseline comes from `results/agent/v1/`,
+  that the archived run is committed and redacted, warns and passes. Live results without
+  recordings still fail.
+- [x] CI: Brief 5's `triage.yml` folded into `python.yml` (paths `agent/`, `evals/`, `casegen/`,
+  `cases/`, `recordings/`, `results/`). Steps: no `AWS_*` variables, hashed install, boto3 absent,
+  `casegen.build --check`, pytest, `evals.ci`, `migrate_v2.py --check`. `requirements-ci` gains
+  `pyyaml` pinned at 6.0.4, the Brief 5 version: 6.0.5 was published on 2026-12-15, the same day.
+- [x] `python -m pytest`: 440 passed (49 in `tools/tests`, 182 in `rl_common/tests`, 79 in
+  `agent/tests`, 79 in `evals/tests`, 51 in `casegen/tests`); the four CI steps also pass in a fresh
+  virtual environment built only from `requirements-ci.txt`.
+
+Left for A7, from A2b:
+- `evals/baseline.json` holds the thresholds of the Brief 5 run (Nova Lite, local tools, line
+  references). The first schema 2 run through the gateway writes a new baseline with
+  `python -m evals.gates --write-baseline`, and its recordings replace the archive as the latest.
+- **OPEN:** the `report_triage` input schema now has nullable fields (`"type": ["string", "null"]`
+  and `null` in an enum). Nova accepted the Brief 5 schema, which had none. The A7 smoke call shows
+  whether it accepts these. If it does not, the fix changes the tool schema the model sees, not the
+  answer check, and it is an owner decision before A7 goes on.
 
 **A3. Buckets and evidence upload (brief step 4).**
 `infra/`: `rl-evidence-<ACCOUNT_ID>-eu-north-1` (prefixes `cases/`, `live/`) and
