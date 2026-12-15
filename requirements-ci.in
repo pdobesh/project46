@@ -1,0 +1,4 @@
+# Dependencies for CI and local tests. No boto3: CI never calls AWS.
+# Compile with (pip-tools):
+#   pip-compile --generate-hashes --strip-extras --output-file requirements-ci.txt requirements-ci.in
+pytest
