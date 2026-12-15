@@ -5,11 +5,11 @@ served as MCP tools. IAM decides which identity reaches which gateway. A Cedar p
 tool inputs are allowed. Both controls sit outside the model. Everything is built with Terraform,
 applied by the owner, and checked in GitHub Actions without AWS credentials.
 
-Status (2026-12-15): Phase A0 and the A1 probe are committed locally on `main` and `a0-permissions`
-(section 6, A0 and A1 progress); nothing pushed yet. Next: the owner creates the repository, the pull
-request goes up, the owner runs the probe (A1), then applies `bootstrap/` after the merge.
+Status (2026-12-15): repository created and set up; `main` holds the skeleton. Phase A0 and the A1
+probe are on the branch `a0-permissions` (section 6, A0 and A1 progress). Next: the pull request, the
+owner runs the probe (A1), then applies `bootstrap/` after the merge.
 Working folder: `C:\pokusy\project46`.
-Repository: not created yet. Planned: `pdobesh/project46`, **public**, same rules as `project45`.
+Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
 Plan written 2026-12-14 for version 2 of the brief. Facts marked *(checked 2026-12-14)* were read
 that day from the account with the read-only profile, from the AWS documentation and from the
@@ -136,7 +136,13 @@ The AI never does these.
 - [ ] Session B: run `tools/policy_matrix.py`, `tools/identity_check.py`, `tools/kill_switch.py off` and `on`.
 
 ### GitHub
-- [ ] Create the public repository `pdobesh/project46`, ruleset and Actions settings as in `project45`. The allowed-actions list (GitHub-owned and `hashicorp/setup-terraform`) is enough for both workflows.
+- [x] 2026-12-15: public repository `pdobesh/project46` created (Claude, at the owner's request), `main`
+  pushed with the skeleton commit only. Settings as in `project45`: ruleset `main-protection` copied from
+  there (no deletion, no force push, pull request required, rebase only, no bypass); Actions limited to
+  GitHub-owned actions and `hashicorp/setup-terraform@*`, plus **SHA pinning required**; fork pull
+  request workflows need approval for all outside contributors; workflow token read-only; secret
+  scanning with push protection, Dependabot alerts and private vulnerability reporting on; Wiki and
+  Projects off.
 
 ### Local
 - [ ] Set `SSL_CERT_FILE` to the same PEM file as `ca_bundle`. The MCP client uses `httpx`, which does not read the AWS setting.
@@ -249,8 +255,8 @@ delete the plan file. Write `terraform.yml`.
   the branch `a0-permissions`, so CI first runs on the pull request. Security gate on both commits:
   **PASS**.
 
-Owner, to finish A0: create the repository and settings (section 4); then `main` and the branch are
-pushed and the pull request goes up.
+Repository and settings done on 2026-12-15 (section 4); next the branch is pushed and the pull request
+goes up.
 
 **A1. Probe (brief step 1, owner).**
 `tools/probe_ai.py`, boto3 only: Bedrock quotas for Nova Lite from Service Quotas; one Converse
