@@ -12,8 +12,9 @@ checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A
 pull requests: A2a, the package `rl_common/` with schema 2 (merged), and A2b, the Brief 5 tree on
 schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"), both merged. Phase A3 is done: the
 two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied"). Phase A4, the tool
-function of the cases gateway, is written and tested without AWS (section 6, "A4 progress"). Next:
-A5, the module `tool-gateway`.
+function of the cases gateway, is merged (section 6, "A4 progress"). Phase A5, the module
+`tool-gateway` with the cases gateway, is written and planned; it waits for merge and the owner's
+apply (section 6, "A5 progress").
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -179,7 +180,8 @@ The AI never does these.
 │   ├── policies/<role>.json.tftpl          one file per role
 │   └── tests/golden/<role>.json  tests/roles.tftest.hcl
 ├── infra/                    owner applies as rl-apply
-│   ├── main.tf               buckets, policy engine, kill switch, 2 × module tool-gateway
+│   ├── main.tf               buckets (Session B: policy engine, kill switch)
+│   ├── gateways.tf           2 × module tool-gateway (cases since A5, live in Session B)
 │   ├── policies/<bucket>.json.tftpl        bucket policies, Deny only
 │   ├── modules/tool-gateway/ gateway, target, Lambda, log group, deliveries, policies
 │   └── tests/*.tftest.hcl  tests/golden/<bucket>.json
@@ -598,6 +600,63 @@ mocked provider asserts: authorizer `AWS_IAM`, no search type, timeout 30, no VP
 names with hyphens, tags present. Owner applies.
 *Checkpoint:* the plan shows only resources named `rl-*`; apply ends without a permission error.
 If one appears, add exactly the named action in a new permissions PR.
+
+**A5 progress (2026-12-15).** Written by Claude and checked without writing to AWS:
+- [x] `infra/modules/tool-gateway/`: log group `/aws/lambda/<function>` (7 days), the function
+  (Python 3.12, arm64, 256 MB, 30 s, no VPC, no layer, code from the zip with
+  `source_code_hash = filebase64sha256(zip)`, logging to that group), the gateway (`AWS_IAM`, `MCP`,
+  one pinned MCP version, no search type, no authorizer configuration, no interceptor, no
+  `exception_level`) and one Lambda target with `gateway_iam_role {}`. The tool schemas come from
+  `gateway/tools.schema.json` through `dynamic` blocks; its `required` list becomes the per-property
+  `required` flag the provider takes. Not in the module: a Lambda resource policy (the gateway calls
+  with its role) and any IAM role (decision I1: it takes the ARNs). The variable `policy_engine`
+  (null until Session B) attaches an engine with its mode; trace delivery comes in B5. Inputs are
+  checked: `rl-tools-<kind>`, `rl-tool-<kind>`, a target name of letters only, an MCP version the
+  probe saw accepted, an engine mode `LOG_ONLY` or `ENFORCE`.
+- [x] `infra/gateways.tf`: the instance `cases_gateway` (`rl-tools-cases`, target `cases`,
+  `rl-tool-cases`, environment `EVIDENCE_BUCKET`). `rl-apply` cannot read IAM, so the role ARNs are
+  built from the account (`role/rl/rl-gateway-cases`, `role/rl/rl-tool-cases`). Outputs:
+  `cases_gateway` (IDs, URL, function ARN) for A6, and `gateway_settings` for the tests. Explicit
+  tags on gateway, function and log group (the same as the provider's default tags): `CreateGateway`
+  is allowed only with `Project` in the request, and the test can see them.
+- [x] MCP version `2025-11-25` (decision T2), not the newest `2026-07-28`. The MCP Python SDK 2.3.0
+  (its `docs/protocol-versions.md`) speaks both eras: `2026-07-28` replaces the `initialize`
+  handshake with one `server/discover` call, and its default `auto` mode falls back to the handshake
+  when a server does not answer that call. `2025-11-25` is the newest handshake version, so a client
+  of either era connects. `mcp-proxy-for-aws` 2.0.1 reaches the SDK through `fastmcp` 4, whose era
+  was not checked. **OPEN:** A6 confirms; a change is one variable in `infra/variables.tf`.
+- [x] The zip: `tools/apply.py infra` now runs `tools/package_lambda.py cases` with its own Python
+  after the git and module checks and before `terraform init`, so the applied zip is built from the
+  merged checkout. The build runs without any `AWS_*` variable (finding of the security gate:
+  repository Python should not run with the apply profile at hand; the build needs no AWS). `var.cases_package` (default `../build/lambda/rl-tool-cases.zip`) fails the plan
+  with "run python tools/package_lambda.py cases first" when the file is missing. The tests point it
+  at `infra/tests/fixtures/package.placeholder`, which the mocked provider never reads.
+- [x] `infra/tests/tool_gateway.tftest.hcl`, 7 runs with the mocked provider:
+  - the gateway settings above;
+  - the function settings of T5 and its log group;
+  - the target serves exactly the tool schema file, with the gateway's role and no other credential;
+  - the names match the golden files of `bootstrap/`: `rl-gateway-cases` trusts
+    `gateway/rl-tools-cases-*` and may invoke `function:rl-tool-cases`, `rl-tool-cases` writes
+    `/aws/lambda/rl-tool-cases`, and `rl-triage` may invoke `gateway/rl-tools-cases-*`;
+  - the tags;
+  - a missing zip stops the plan;
+  - the module alone attaches a given policy engine, and refuses bad names, versions and modes.
+  `terraform test` in `infra/`: 11 passed (4 bucket runs, 7 new). `tools/tests/test_apply_tool.py`:
+  4 new tests (infra passes the module guard, the package command, the build gets no `AWS_*`
+  variable, the default zip path equals the build's output path). `python -m pytest`: 571 passed; `terraform test` in `bootstrap/`: 8 passed.
+- [x] `terraform plan -lock=false` as `rl-plan` against the account, with the zip built from this
+  branch: 4 to add (gateway, target, function, log group), 0 to change, 0 to destroy. Every name is
+  `rl-*`; the target is `cases` by decision T4.
+- [x] trivy `config` on `infra/`: the five findings of A3, plus two LOW findings on the module,
+  accepted: AWS-0017 (the log group is not encrypted with a customer managed key; no KMS for the same
+  reasons as AWS-0132, and 7 days of retention) and AWS-0066 (no X-Ray tracing on the function;
+  Session B traces at the gateway, decision O1, and the function role has no X-Ray permission).
+- [ ] Not checked before the apply, each to be fixed by a permissions PR with exactly the denied
+  action: a Lambda read call of the provider outside `rl-apply`'s list, a workload identity action
+  on `CreateGateway` (A1 results), and anything `CreateGatewayTarget` checks on the caller.
+- [ ] Owner: merge, then `python tools/apply.py infra`: it builds the zip, and the plan should be
+  `create 4, update 0, replace 0, destroy 0`. Claude then reads the gateway, the target and the
+  function as `rl-plan` and checks that a new plan shows no changes.
 
 **A6. MCP client and smoke test (brief step 7).**
 `agent/mcp_client.py`: `aws_iam_streamablehttp_client(endpoint, aws_region="eu-north-1",

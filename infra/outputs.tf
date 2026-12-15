@@ -8,6 +8,25 @@ output "artifacts_bucket" {
   value       = aws_s3_bucket.this["rl-artifacts"].bucket
 }
 
+output "cases_gateway" {
+  description = "IDs and MCP endpoint of the cases gateway (agent/mcp_client.py, Phase A6)."
+  value = {
+    gateway_id   = module.cases_gateway.gateway_id
+    gateway_arn  = module.cases_gateway.gateway_arn
+    gateway_url  = module.cases_gateway.gateway_url
+    target_id    = module.cases_gateway.target_id
+    function_arn = module.cases_gateway.function_arn
+  }
+}
+
+# Settings of every gateway from configuration only; tests/tool_gateway.tftest.hcl checks them.
+output "gateway_settings" {
+  description = "Gateway, target, function and log group settings per gateway."
+  value = {
+    cases = module.cases_gateway.settings
+  }
+}
+
 # Everything that decides who can reach a bucket and how its objects are kept, in one value per
 # bucket. tests/buckets.tftest.hcl compares it with tests/golden/<bucket prefix>.json (rendered for
 # account 111122223333); tools/update_golden.py --module infra rewrites those files.

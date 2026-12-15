@@ -111,6 +111,33 @@ def test_bootstrap_of_this_repository_passes_the_guard():
     assert apply_tool.module_problems(apply_tool.ROOT / "bootstrap") == []
 
 
+def test_infra_of_this_repository_passes_the_guard():
+    """Includes modules/tool-gateway, a local module source."""
+    assert apply_tool.module_problems(apply_tool.ROOT / "infra") == []
+
+
+def test_infra_builds_the_cases_package_with_this_python_before_its_plan():
+    assert apply_tool.package_commands("infra") == [
+        [sys.executable, str(apply_tool.ROOT / "tools" / "package_lambda.py"), "cases"]
+    ]
+    assert apply_tool.package_commands("bootstrap") == []
+
+
+def test_the_package_build_gets_no_aws_variable():
+    env = {"AWS_PROFILE": "apply-profile", "aws_config_file": "x", "AWS_REGION": "eu-north-1", "PATH": "p", "TF_IN_AUTOMATION": "1"}
+    assert apply_tool.package_env(env) == {"PATH": "p", "TF_IN_AUTOMATION": "1"}
+
+
+def test_the_infra_default_package_path_is_where_the_build_writes():
+    """infra/variables.tf reads ../build/lambda/rl-tool-cases.zip; package_lambda.py writes there."""
+    spec = importlib.util.spec_from_file_location("package_lambda_for_apply", apply_tool.ROOT / "tools" / "package_lambda.py")
+    pkg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pkg)
+    default = (pkg.OUT_DIR / f"{pkg.FUNCTIONS['cases']}.zip").relative_to(apply_tool.ROOT).as_posix()
+    variables = (apply_tool.ROOT / "infra" / "variables.tf").read_text(encoding="utf-8")
+    assert f'default     = "../{default}"' in variables
+
+
 def test_executable_inside_the_repository_is_refused(tmp_path, monkeypatch):
     fake = apply_tool.ROOT / "tools" / "tests" / "terraform.cmd"
     monkeypatch.setattr(apply_tool.shutil, "which", lambda name: str(fake))

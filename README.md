@@ -5,15 +5,17 @@ served as MCP tools. IAM decides which identity reaches which gateway; a Cedar p
 inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AWS Free plan account.
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` and the buckets of
-`infra/` are applied, and the cases are uploaded (Phases A0 to A3). Phase A4 adds the tool function
-of the cases gateway; nothing of the gateway is deployed yet. The plan's status line has the details.
+`infra/` are applied, and the cases are uploaded (Phases A0 to A3). Phase A4 added the tool function
+of the cases gateway; Phase A5 adds the module `tool-gateway` and its cases instance, not yet
+applied. The plan's status line has the details.
 
 | Path | What |
 |---|---|
 | `bootstrap/` | Every IAM role of the brief, applied by the owner as the admin identity |
 | `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
 | `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
-| `infra/` | The lab's resources, applied by the owner as `rl-apply`; so far the evidence and artifacts buckets, with golden files in `infra/tests/golden/` |
+| `infra/` | The lab's resources, applied by the owner as `rl-apply`: the evidence and artifacts buckets (golden files in `infra/tests/golden/`) and the cases gateway (`gateways.tf`) |
+| `infra/modules/tool-gateway/` | One gateway (`AWS_IAM`, MCP), its Lambda target, the function and its log group; used once per gateway |
 | `gateway/` | The tool schema (`tools.schema.json`), the tool functions (`functions/`), stand-in alert rules and runbooks, and their tests |
 | `rl_common/` | Shared by the tool functions, the agent and the evaluation: proposal schema 2, redaction, the policy table, evidence IDs, tool error bodies |
 | `agent/` | The Brief 5 triage agent on schema 2: Converse loop (`local.py`), evidence tools, answer checks, Bedrock record and replay |
@@ -42,7 +44,7 @@ terraform init -backend=false
 terraform test                     # golden files, wildcard rules, trust policies
 cd ..\infra
 terraform init -backend=false
-terraform test                     # bucket golden files, TLS and key rules
+terraform test                     # bucket golden files, TLS and key rules; gateway, target and function settings
 cd ..
 python tools/update_golden.py      # after a policy change: rewrite the golden files, then review the diff
 python tools/update_golden.py --module infra
@@ -77,7 +79,7 @@ python tools/check_golden.py       # Access Analyzer validation + IAM policy sim
 ```powershell
 python tools/probe_ai.py --profile tf-admin   # Phase A1, before the first apply; account ID masked in the output
 python tools/apply.py bootstrap    # as tf-admin; prints the ~/.aws/config blocks afterwards
-python tools/apply.py infra        # as rl-apply (from Phase A3 on)
+python tools/apply.py infra        # as rl-apply (from Phase A3 on); builds the Lambda zips first
 python tools/upload_evidence.py --all   # as rl-apply, after the A3 apply
 ```
 

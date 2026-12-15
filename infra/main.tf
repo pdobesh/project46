@@ -1,6 +1,6 @@
 # The lab's resources, applied by the owner as rl-apply (PLAN.md, decisions I1 and T1). Phase A3:
-# the two buckets. Later phases add the policy engine, the kill switch and the two instances of
-# module tool-gateway.
+# the two buckets (this file). Phase A5: the cases instance of module tool-gateway (gateways.tf).
+# Session B adds the policy engine, the kill switch and the live instance.
 #
 # No account ID is in Git: names that need it take it from the caller identity. The bucket names
 # follow the pattern rl-*-<account>-<region>, which is all that rl-apply may create.
