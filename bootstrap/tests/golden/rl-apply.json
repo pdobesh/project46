@@ -61,6 +61,24 @@
           "Sid": "AgentCoreCreateOnlyTagged"
         },
         {
+          "Action": "bedrock-agentcore:TagResource",
+          "Condition": {
+            "ForAllValues:StringEquals": {
+              "aws:TagKeys": [
+                "Project",
+                "Repo",
+                "ManagedBy"
+              ]
+            },
+            "StringEquals": {
+              "aws:RequestTag/Project": "aws-reliability-lab"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:bedrock-agentcore:eu-north-1:111122223333:gateway/${*}",
+          "Sid": "AgentCoreTagNewGateway"
+        },
+        {
           "Action": [
             "bedrock-agentcore:GetGateway",
             "bedrock-agentcore:UpdateGateway",

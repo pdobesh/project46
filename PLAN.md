@@ -13,8 +13,9 @@ pull requests: A2a, the package `rl_common/` with schema 2 (merged), and A2b, th
 schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"), both merged. Phase A3 is done: the
 two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied"). Phase A4, the tool
 function of the cases gateway, is merged (section 6, "A4 progress"). Phase A5, the module
-`tool-gateway` with the cases gateway, is written and planned; it waits for merge and the owner's
-apply (section 6, "A5 progress").
+`tool-gateway` with the cases gateway, is merged (pull request #11). Its first apply created the
+function and its log group and stopped at `CreateGateway` on a missing tag permission; the fix is a
+permissions pull request (section 6, "A5 first apply").
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -651,12 +652,63 @@ If one appears, add exactly the named action in a new permissions PR.
   accepted: AWS-0017 (the log group is not encrypted with a customer managed key; no KMS for the same
   reasons as AWS-0132, and 7 days of retention) and AWS-0066 (no X-Ray tracing on the function;
   Session B traces at the gateway, decision O1, and the function role has no X-Ray permission).
-- [ ] Not checked before the apply, each to be fixed by a permissions PR with exactly the denied
+- [x] Not checked before the apply, each to be fixed by a permissions PR with exactly the denied
   action: a Lambda read call of the provider outside `rl-apply`'s list, a workload identity action
-  on `CreateGateway` (A1 results), and anything `CreateGatewayTarget` checks on the caller.
-- [ ] Owner: merge, then `python tools/apply.py infra`: it builds the zip, and the plan should be
-  `create 4, update 0, replace 0, destroy 0`. Claude then reads the gateway, the target and the
-  function as `rl-plan` and checks that a new plan shows no changes.
+  on `CreateGateway` (A1 results), and anything `CreateGatewayTarget` checks on the caller. The
+  first apply was denied a different action (below).
+- [x] Owner: merged as pull request #11, then `python tools/apply.py infra`.
+
+**A5 first apply (2026-12-15).**
+- Owner: `tools/apply.py infra` as `rl-apply` built the zip and planned
+  `create 4, update 0, replace 0, destroy 0`.
+  - The log group and the function were created.
+  - `CreateGateway` failed with AccessDenied: `rl-apply` "is not authorized to perform:
+    bedrock-agentcore:TagResource on resource: …:gateway/*".
+  - Cause: with tags in the request, AgentCore checks `TagResource` on the placeholder ARN
+    `gateway/*`, before the gateway has an ID. The Service Authorization Reference lists
+    `TagResource` as a dependent action of `CreateGateway`. The grant on `gateway/rl-tools-*` does
+    not match that placeholder.
+  - No Lambda read call and no workload identity action was denied before it.
+- Claude checked read-only as `claude-ro`, because `rl-plan` cannot read a function's
+  configuration:
+  - The function `rl-tool-cases` is as planned: Python 3.12, arm64, 256 MB, 30 s, no VPC, its role
+    under `/rl/`, `EVIDENCE_BUCKET` only, Text logs to `/aws/lambda/rl-tool-cases`, the zip's code
+    hash, the three tags and no resource policy.
+  - The log group has 7 days of retention.
+  - The account has no gateway, so nothing was left half-created.
+- [x] Permissions fix (branch `a5-permissions-gateway-tag`), one new statement
+  `AgentCoreTagNewGateway` in `rl-apply`:
+  - Grant: `bedrock-agentcore:TagResource` on `gateway/${*}`, with
+    `aws:RequestTag/Project = aws-reliability-lab` and `aws:TagKeys` limited to `Project`, `Repo`
+    and `ManagedBy`.
+  - Why `${*}`: it is IAM's literal asterisk, so it matches only the placeholder ARN. A plain
+    `gateway/*` would let `rl-apply` tag every gateway in the account.
+  - IAM policy simulator, run as `claude-ro` (read-only):
+    - the statement allows the placeholder with the lab tags;
+    - it denies the placeholder with another tag key or without `Project`;
+    - it denies every real gateway ARN, `rl-tools-*` included;
+    - a plain `*` allowed every gateway.
+  - Golden file `rl-apply.json` changed in the same PR.
+  - `roles.tftest.hcl` got two new asserts: no statement names every gateway or every policy
+    engine, and on a placeholder ARN only `rl-apply` may tag, with the lab tag and keys. Changing
+    `${*}` to a plain `*` fails two runs.
+  - `terraform test` in `bootstrap/`: 8 passed.
+  - `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: 1 to change, the inline policy of
+    `rl-apply`, by exactly that statement.
+- [ ] Not known yet:
+  - whether the real evaluation matches the simulator for `${*}`;
+  - whether it carries the request tags into the dependent `TagResource` check.
+  - If the next apply is denied the same action again, the fallback is a plain `gateway/*` with the
+    same conditions, in a new permissions PR.
+  - The next denial may instead be a workload identity action (A1 results).
+  - Session B: `CreatePolicyEngine` with tags will probably need the same on `policy-engine/${*}`.
+    It is added only when denied.
+- [ ] Owner: merge, `python tools/apply.py bootstrap` (as `tf-admin`), then
+  `python tools/apply.py infra` again.
+  - The infra plan should be `create 2` (gateway and target), with the log group and the function
+    unchanged.
+  - Claude then reads the gateway, the target and the function as `claude-ro` and checks that a new
+    plan shows no changes.
 
 **A6. MCP client and smoke test (brief step 7).**
 `agent/mcp_client.py`: `aws_iam_streamablehttp_client(endpoint, aws_region="eu-north-1",

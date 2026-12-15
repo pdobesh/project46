@@ -172,6 +172,38 @@ run "dangerous_actions_stay_where_they_belong" {
     error_message = "rl-apply may pass only roles under /rl/, and only to Lambda and AgentCore."
   }
 
+  # CreateGateway with tags checks TagResource on the placeholder ARN gateway/* before the gateway has
+  # an ID (first infra apply, Phase A5). IAM's literal asterisk $${*} matches that placeholder only; a
+  # plain * would match every gateway in the account, the lab's and anybody else's.
+  assert {
+    condition = alltrue(flatten([
+      for role, doc in output.role_documents : [
+        for name, policy in doc.inline_policies : [
+          for s in policy.Statement : [
+            for r in flatten([s.Resource]) : !endswith(r, ":gateway/*") && !endswith(r, ":policy-engine/*")
+          ]
+        ]
+      ]
+    ]))
+    error_message = "No statement may name every gateway or every policy engine; write the create-time placeholder with IAM's literal asterisk $${*}."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for role, doc in output.role_documents : [
+        for name, policy in doc.inline_policies : [
+          for s in policy.Statement :
+          role == "rl-apply"
+          && toset(flatten([s.Action])) == toset(["bedrock-agentcore:TagResource"])
+          && try(s.Condition.StringEquals["aws:RequestTag/Project"], "") == "aws-reliability-lab"
+          && length(setsubtract(toset(try(s.Condition["ForAllValues:StringEquals"]["aws:TagKeys"], ["(missing)"])), ["Project", "Repo", "ManagedBy"])) == 0
+          if anytrue([for r in flatten([s.Resource]) : endswith(r, "/$${*}")])
+        ]
+      ]
+    ]))
+    error_message = "On a create-time placeholder ARN only rl-apply may tag, only with Project = aws-reliability-lab and only the lab's three tag keys."
+  }
+
   # Only the live tool may ever send an SSM command (Session B). Today no role may.
   assert {
     condition = alltrue(flatten([

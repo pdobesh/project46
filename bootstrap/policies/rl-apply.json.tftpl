@@ -57,6 +57,24 @@
       }
     },
     {
+      "Sid": "AgentCoreTagNewGateway",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:TagResource",
+      "Resource": "arn:${partition}:bedrock-agentcore:${region}:${account_id}:gateway/$${*}",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "${project_tag}"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "Project",
+            "Repo",
+            "ManagedBy"
+          ]
+        }
+      }
+    },
+    {
       "Sid": "AgentCoreLabGateways",
       "Effect": "Allow",
       "Action": [
