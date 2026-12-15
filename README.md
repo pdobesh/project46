@@ -13,12 +13,13 @@ The plan's status line has the details.
 | `bootstrap/` | Every IAM role of the brief, applied by the owner as the admin identity |
 | `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
 | `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
+| `infra/` | The lab's resources, applied by the owner as `rl-apply`; so far the evidence and artifacts buckets, with golden files in `infra/tests/golden/` |
 | `rl_common/` | Shared by the tool functions, the agent and the evaluation: proposal schema 2, redaction, the policy table, evidence IDs, tool error bodies |
 | `agent/` | The Brief 5 triage agent on schema 2: Converse loop (`local.py`), evidence tools, answer checks, Bedrock record and replay |
 | `evals/` | Evaluation runs, metrics, gates against `evals/baseline.json`, the CI replay step, baseline rules, injection check |
 | `cases/`, `casegen/` | 15 synthetic cases and the generator that builds them from `casegen/specs/` |
 | `recordings/v1/`, `results/agent/v1/` | The Brief 5 live run: recordings as recorded, results migrated to schema 2 |
-| `tools/` | `apply.py` and `probe_ai.py` (owner), `update_golden.py`, `check_golden.py`, `migrate_v2.py` |
+| `tools/` | `apply.py`, `probe_ai.py` and `upload_evidence.py` (owner), `update_golden.py`, `check_golden.py`, `migrate_v2.py` |
 | `docs/adr/` | Architecture decisions |
 | `.github/workflows/` | `terraform.yml` and `python.yml`; neither has AWS access |
 
@@ -38,8 +39,13 @@ The plan's status line has the details.
 cd bootstrap
 terraform init -backend=false
 terraform test                     # golden files, wildcard rules, trust policies
+cd ..\infra
+terraform init -backend=false
+terraform test                     # bucket golden files, TLS and key rules
 cd ..
 python tools/update_golden.py      # after a policy change: rewrite the golden files, then review the diff
+python tools/update_golden.py --module infra
+python tools/upload_evidence.py --dry-run --all   # the keys an upload would write; no AWS
 python -m casegen.build --check    # the cases match their specs
 python -m pytest                   # the folders in pytest.ini
 python -m evals.ci                 # replay the latest recordings and gate them (archive only until Phase A7)
@@ -58,6 +64,7 @@ python tools/check_golden.py       # Access Analyzer validation + IAM policy sim
 python tools/probe_ai.py --profile tf-admin   # Phase A1, before the first apply; account ID masked in the output
 python tools/apply.py bootstrap    # as tf-admin; prints the ~/.aws/config blocks afterwards
 python tools/apply.py infra        # as rl-apply (from Phase A3 on)
+python tools/upload_evidence.py --all   # as rl-apply, after the A3 apply
 ```
 
 `apply.py` applies only a clean checkout of `origin/main`, refuses a plan that destroys or replaces

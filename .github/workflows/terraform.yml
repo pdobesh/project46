@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [bootstrap] # add infra when it exists
+        module: [bootstrap, infra] # infra's tests also read bootstrap's golden files
     defaults:
       run:
         working-directory: ${{ matrix.module }}
