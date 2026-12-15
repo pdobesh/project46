@@ -1,0 +1,54 @@
+# project46 — Tool gateway with policy
+
+The triage agent's read-only evidence tools move behind two Amazon Bedrock AgentCore Gateways and are
+served as MCP tools. IAM decides which identity reaches which gateway; a Cedar policy decides which tool
+inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AWS Free plan account.
+
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase A0 (permissions pull request) is
+written and checked locally; the owner runs the probe, then applies `bootstrap/`.
+
+| Path | What |
+|---|---|
+| `bootstrap/` | Every IAM role of the brief, applied by the owner as the admin identity |
+| `bootstrap/policies/` | One policy template per role, and why each pattern is what it is |
+| `bootstrap/tests/` | Mocked-provider tests and the golden file of every role |
+| `tools/` | `apply.py` (owner), `update_golden.py`, `check_golden.py` |
+| `docs/adr/` | Architecture decisions |
+| `.github/workflows/` | `terraform.yml` and `python.yml`; neither has AWS access |
+
+## Roles so far
+
+| Role | Who assumes it | May do |
+|---|---|---|
+| `rl-plan` | the owner's read-only user | read what `bootstrap/` and `infra/` manage, read their state |
+| `rl-apply` | the owner's admin user | create and change the lab's buckets, Lambda functions, gateways, policy engine, policies, log deliveries, kill switch; `iam:PassRole` on `role/rl/*` to Lambda and AgentCore only |
+| `rl-triage` | the owner's read-only user | invoke Nova Lite; invoke the cases gateway, nothing else |
+| `rl-tool-cases` | Lambda | read `cases/*` in the evidence bucket |
+| `rl-gateway-cases` | AgentCore, for its own gateway only | invoke `rl-tool-cases`, ask the policy engine |
+
+## Checks without AWS (CI and local)
+
+```powershell
+cd bootstrap
+terraform init -backend=false
+terraform test                     # golden files, wildcard rules, trust policies
+cd ..
+python tools/update_golden.py      # after a policy change: rewrite the golden files, then review the diff
+python -m pytest tools/tests
+```
+
+## Checks with the read-only profile (local)
+
+```powershell
+python tools/check_golden.py       # Access Analyzer validation + IAM policy simulator on the golden files
+```
+
+## Applying (owner only)
+
+```powershell
+python tools/apply.py bootstrap    # as tf-admin; prints the ~/.aws/config blocks afterwards
+python tools/apply.py infra        # as rl-apply (from Phase A3 on)
+```
+
+`apply.py` applies only a clean checkout of `origin/main`, refuses a plan that destroys or replaces
+anything unless `--allow-destroy` is given, and asks you to type `apply`.

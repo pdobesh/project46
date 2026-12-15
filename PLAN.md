@@ -1,0 +1,496 @@
+# Plan: Brief 6 — Tool gateway with policy
+
+The agent's read-only evidence tools move behind two Amazon Bedrock AgentCore Gateways and are
+served as MCP tools. IAM decides which identity reaches which gateway. A Cedar policy decides which
+tool inputs are allowed. Both controls sit outside the model. Everything is built with Terraform,
+applied by the owner, and checked in GitHub Actions without AWS credentials.
+
+Status: Phase A0 written and checked locally on 2026-12-14 (section 6, A0 progress); nothing
+committed yet. Next: the owner creates the repository, runs the probe (A1), then applies `bootstrap/`.
+Working folder: `C:\pokusy\project46`.
+Repository: not created yet. Planned: `pdobesh/project46`, **public**, same rules as `project45`.
+
+Plan written 2026-12-14 for version 2 of the brief. Facts marked *(checked 2026-12-14)* were read
+that day from the account with the read-only profile, from the AWS documentation and from the
+Terraform provider documentation (list at the end). Points marked **OPEN** are not proven yet;
+section 12 says which step proves each one.
+
+---
+
+## 0. Where things stand *(checked 2026-12-14)*
+
+| Fact | Consequence for this brief |
+|---|---|
+| `reference-agentcore.md` is not in any folder under `C:\pokusy`. | The brief says to read it before writing Terraform. Owner: put it in `docs/`. Until then the sources at the end of this plan stand in for it. Re-check sections 3 and 7 against it before Phase A3. |
+| `project45` (Brief 5) has Phase 1 code only: `bootstrap/` for `rl-triage`, `redact.py`, `smoke.py`, `pricing.py`. There is no corpus, no Converse loop, no policy table, no schema, no recordings. | Session A step 8 (`agent/local.py`) and the migration script need Brief 5 Phases 2–3. The gateway itself (Phases A0–A6) does not. See section 2. |
+| `project43`, `project44` hold no code; `project45b` is empty. | No `rl-evidence` SSM document, no alert rules with `runbook_url`, no node, no pipeline. Section 2 names the stand-in for each. |
+| IAM has **no** `rl-*` role and no OIDC provider. The Free plan SCP denies `iam:CreateOpenIDConnectProvider`. | The `rl-triage` bootstrap of Brief 5 was never applied. `rl-plan` and `rl-apply` do not exist. GitHub Actions gets no AWS identity (decision G2). |
+| The account has no EC2 instance, no Lambda function, no own SSM document, no `/rl/*` parameter and one bucket (the Terraform state). | Session A needs no node. In Session B every acceptance check also passes without a node; only the live happy path needs one (decision X3). |
+| `bedrock-agentcore-control list-gateways` and `list-policy-engines` answer with empty lists for `claude-ro`. | The service is reachable on this account. A list call does not prove that a create call works: the probe does (Phase A1). |
+| AgentCore Gateway, Policy in AgentCore and AgentCore Observability are available in Europe (Stockholm). Policy has been generally available since March 2026. "Amazon Bedrock Agent Core" is on the list of services for Free plan accounts. | Everything stays in `eu-north-1`, the only region the SCP allows. |
+| IAM Access Analyzer is on the list "not supported" for Free plan accounts; only policy validation is included. | `access-analyzer:CheckAccessNotGranted` (step 15) may be refused. The probe tries it once. Fallback: `iam:SimulatePrincipalPolicy` (decision P2). |
+| X-Ray trace segment destination is `XRay`. | Transaction Search is off. It is one switch for the whole account and region (decision O2). |
+| Terraform AWS provider 6.75.0 (2026-12-03) has `aws_bedrockagentcore_gateway`, `_gateway_target`, `_policy_engine`, `_policy`, `aws_cloudwatch_log_delivery_*` with the `XRAY` destination, `aws_xray_trace_segment_destination` and `aws_xray_indexing_rule`. | No CLI workaround and no `null_resource` is needed. Pin `>= 6.75.0, < 7.0.0`, commit the lock file. |
+| Local tools: Terraform 1.17.0, AWS CLI 2.39.5, Python 3.12.10, `gh` 2.98, Git 2.56. | Same pins as `project45`. |
+
+---
+
+## 1. Target picture
+
+```
+Owner laptop                                  AWS account (Free plan, eu-north-1)
+┌──────────────────────────────┐  SigV4       ┌───────────────────────────────────────────────────────┐
+│ python -m agent.local        │  Invoke      │ Gateway rl-tools-cases  (AWS_IAM, MCP, no search)     │
+│   profile rl-triage ─────────┼─ Gateway ──► │   role rl-gateway-cases ── AuthorizeAction ─┐         │
+│   Converse (Nova Lite)       │              │   target "cases" ─► Lambda rl-tool-cases     │         │
+│   code sets source=case:c001 │              │        role rl-tool-cases: s3:GetObject      ▼         │
+│ tools/policy_matrix.py       │              │        evidence bucket, cases/* only    Policy engine  │
+│ tools/identity_check.py      │              │                                         rl_tools      │
+│ tools/apply.py (owner only)  │   ✗ IAM      │ Gateway rl-tools-live   (AWS_IAM, MCP, ENFORCE)       │
+│   bootstrap/ as tf-admin     │ ─ ─ ─ ─ ─ ─► │   role rl-gateway-live ─── AuthorizeAction ─┘         │
+│   infra/     as rl-apply     │  rl-triage   │   target "live" ─► Lambda rl-tool-live                │
+└──────────────────────────────┘  has no      │        role rl-tool-live: read /rl/agent/enabled,     │
+        │ git push (PR)           permission  │        ssm:SendCommand rl-evidence on tagged node,    │
+        ▼                                     │        s3:PutObject live/<sha256>.txt                 │
+GitHub (public repo), no AWS identity         │ rl-agent (Brief 7): model + both gateways + telemetry │
+┌──────────────────────────────┐              │ Traces ─► aws/spans (Transaction Search), 7-day logs  │
+│ terraform.yml fmt, validate, │              └───────────────────────────────────────────────────────┘
+│   test with mocked provider  │
+│ gateway.yml  handler tests,  │
+│   golden policies, Cedar     │
+│   matrix with cedarpy        │
+└──────────────────────────────┘
+```
+
+The evaluation identity (`rl-triage`) can reach one gateway. Behind that gateway there is one
+Lambda role, and that role can read one S3 prefix. No identity on that path holds an SSM permission.
+
+---
+
+## 2. What Brief 6 takes from earlier briefs
+
+`project46` starts as a copy of the final Brief 5 tree with a fresh Git history, as `project44`
+does for Brief 3. Where a name differs, adapt the name in this plan, not the content.
+
+| From | What Brief 6 needs | Today | What this plan does |
+|---|---|---|---|
+| Brief 5 | Converse loop, policy table (P1), `redact.py`, output schema, the case corpus, recordings, role `rl-triage` | Only `redact.py` and the role's Terraform exist | **Finish Brief 5 Phases 2–3 first** (corpus, agent, policy). Phases A0–A6 can run in parallel. Without them Session A ends at the smoke test and the demo waits. A0 copied only the shared files (ADRs 0001–0002, `.gitattributes`, version pins, lock file); `triage-agent/` comes over in A2, once Brief 5 is final. `project46/bootstrap` now owns `rl-triage` (with the cases gateway added): **do not apply `project45/bootstrap`**, or two states manage one role. |
+| Brief 5b | Pipeline, role `rl-ci-apply` | Not started; OIDC is impossible | The owner applies with `tools/apply.py`. If 5b lands later, add `rl-ci-apply` to `bootstrap/` with the same policy file as `rl-apply`. |
+| Brief 1 | Roles `rl-plan`, `rl-apply`, `tools/apply.py`, state bucket | Only the state bucket exists | Phase A0 creates both roles and `tools/apply.py`. |
+| Briefs 3–4 | SSM document `rl-evidence` with its profiles, alert rules with `runbook_url`, `runbooks/`, a node tagged `Project = aws-reliability-lab` | None | Stand-ins, decisions X1–X3. Each stand-in is marked in the README and is replaced by a file swap, not a code change. |
+
+---
+
+## 3. Decisions fixed up front
+
+| # | Topic | Decision | Why |
+|---|---|---|---|
+| G1 | Repository | Public `pdobesh/project46`. Ruleset `main-protection`, rebase merges only, actions pinned by SHA, security agent copied from `project45`, files in English, commits with the noreply address. | Conventions of this series. |
+| G2 | GitHub Actions | Two workflows, **no AWS credentials**: `terraform.yml` (per root module: fmt, `init -backend=false`, validate, `terraform test` with a mocked provider and the golden role files) and `python.yml` (pytest; later also the handlers on recorded evidence, the golden Cedar renders and the Cedar matrix). `triage.yml` comes over from Brief 5. Both fail if any `AWS_*` variable is set. No plan and no apply in CI. | The SCP forbids an OIDC provider and the owner keeps AWS keys out of a public repository (ADR 0001). The brief's last acceptance check asks for exactly this. |
+| I1 | Where IAM lives | **Every IAM role of this brief is defined in `bootstrap/`** and applied by the owner as `tf-admin`. Service roles get the path `/rl/`. `rl-apply` has no `iam:Create*`, `iam:Put*` or `iam:Attach*`. It only has `iam:PassRole` on `role/rl/*` with `iam:PassedToService` in `lambda.amazonaws.com`, `bedrock-agentcore.amazonaws.com`. | The brief lists no IAM write for `rl-apply`. A role that can write IAM policy can give itself anything. |
+| I2 | Who assumes what | `rl-apply`: trust = the owner's admin user. `rl-plan` and `rl-triage`: trust = `var.reader_principal_arns` (the `claude-ro` user), as in Brief 5. Claude plans as `rl-plan` with `-lock=false`. | Same pattern as `rl-triage`. |
+| I3 | Resource ARNs in role policies | Name-prefix patterns: `gateway/rl-tools-cases-*`, `gateway/rl-tools-live-*`, `policy-engine/rl_tools*` (also covers its policies). Lambda functions and buckets by full name. `CreateGateway` and `CreatePolicyEngine` have **no resource type** in the service authorization reference, so they run on `"*"` with the conditions `aws:RequestTag/Project = aws-reliability-lab` and `aws:RequestedRegion`. After the first apply `identity_check.py` proves that each pattern matches exactly one resource. | Gateway and engine IDs get a random suffix at creation; the AgentCore documentation's gateway trust policy uses the same `gateway/<name>-*` form. Patterns keep `bootstrap/` to one pass and make golden files stable. `rl-tools-cases-*` cannot match the live gateway. Only `rl-apply` can create gateways. |
+| I4 | State | Shared state bucket. Keys `project46/bootstrap/terraform.tfstate` and `project46/infra/terraform.tfstate`. The bucket name stays in the gitignored `backend.hcl`. `rl-triage` was never applied from `project45`, so `project46/bootstrap` simply creates it. If it exists by then, use an `import` block and retire the `project45` state. | One owner per role. Two states must never manage the same role (Brief 5 uses exclusive policy locks). |
+| I5 | Guard rails for Claude | `.claude/settings.json` from `project45`, plus deny patterns for `rl-apply`, `tools/apply.py` and `tools/probe_ai.py`. | Apply and probe are owner-only by the brief. |
+| T1 | Terraform layout | Root `bootstrap/` (IAM, Transaction Search). Root `infra/` (buckets, policy engine, kill switch, two instances of module `tool-gateway`). | The module is "used twice", as the brief says. |
+| T2 | Gateway settings | `authorizer_type = "AWS_IAM"`, `protocol_type = "MCP"`, `supported_versions` pinned to one version, `search_type` not set, `tags` on every resource that has them. | Brief step 5. Console quick-create would add Cognito. |
+| T3 | Tool schemas | One file, `gateway/tools.schema.json`. Terraform reads it with `jsondecode` and builds the `inline_payload` blocks with `dynamic`. The agent's Converse tool spec, the handler's input check and the offline Cedar test read the same file. | One source for four consumers. |
+| T4 | Tool names | Tools are `get_evidence` and `get_runbook` on both targets. MCP and Cedar see `<target>___<tool>`: `cases___get_evidence`, `live___get_evidence`. The handler reads the name from `context.client_context.custom["bedrockAgentCoreToolName"]` and splits on `___`. | Brief pitfall. |
+| T5 | Lambda | Python 3.12, arm64, 256 MB, timeout 30 s, no VPC, log group created by Terraform with 7-day retention. Zip built by `tools/package_lambda.py` (handler + `rl_common` + generated `runbook_map.json`, fixed timestamps), `source_code_hash` from the zip. No third-party dependency in the zip. | Reproducible package; boto3 comes with the runtime. |
+| S1 | Proposal schema 2 | `rl_common/schema.py`, defined once: `schema_version` (2), `alert`, `root_cause`, `confidence`, `evidence_ids` (SHA-256 hex strings), `action_class`, `runbook_step` (fixed name or null), `revert_commit` (40-hex SHA or null), `summary` (≤ 600 characters). `additionalProperties: false`. | Brief step 3. |
+| S2 | Evidence ID | `sha256` over the exact UTF-8 text the tool returns, after the cut to 4,000 characters and after redaction. An ID in a proposal is valid only if a tool returned it in this run. | Replaces the line references of Brief 5 with something a later approver can look up (`live/<sha256>.txt`). |
+| S3 | `source` | The model's tool spec has no `source` field. `agent/local.py` writes `source = "case:<id>"` into every call, over whatever is there. A unit test feeds a model reply with `source: "live"` and asserts the sent value. | Brief step 8. |
+| S4 | Tool results and errors | Success: `{"text", "evidence_id", "truncated"}`. Expected failure: `{"error": "<code>", "retryable": true or false}` with HTTP-free codes such as `bad_source`, `bad_profile`, `bad_pod`, `not_found`, `timeout`, `agent disabled`. The handler raises only on a bug. Redaction runs in the handler, before the return. | The gateway log stores request and response bodies. |
+| S5 | Input checks in the function | `source`: `^case:c[0-9]{3}$` on cases, exactly `live` on live. `profile`: member of the fixed set. `pod`: `^[a-z0-9-]{1,63}$`. | Cedar has no regular expressions. `like "case:*"` also matches `case:../live/x`; the function and the S3 prefix in IAM close that. |
+| C1 | Policy engine | One engine `rl_tools`, attached to both gateways with a mode per gateway. Four policies: `cases_get_evidence`, `cases_get_runbook`, `live_get_evidence`, `live_get_runbook`. **OPEN:** one engine on two gateways; fallback is two engines. | Brief step 12. Engine and policy names take underscores. |
+| C2 | Cedar templates | `gateway/policies/*.cedar.tftpl`, placeholders of the form `${name}` only. Terraform renders with `templatefile`. Python renders the same files with a dummy account for `cedarpy`. Golden files in `gateway/tests/rendered/` tie both renderers: `terraform test` and pytest each compare with them. | No account ID in Git, and no silent difference between what is tested and what is deployed. |
+| C3 | Shape of a permit | `principal is AgentCore::IamEntity`, one `action ==`, `resource == AgentCore::Gateway::"<arn>"`, and a `when` clause with the principal check, `context.input has source`, the `source` test and the profile set. Never an unconditional permit. `validation_mode` stays `FAIL_ON_ANY_FINDINGS`. | Default validation can reject a bare permit, and the service rejects an unconstrained resource. |
+| C4 | Principal match | `principal.id` holds "the caller's IAM ARN". **OPEN:** role ARN or assumed-role session ARN. The first version accepts both forms; after the first `LOG_ONLY` span shows the real value, a PR keeps one. | The documentation does not say. `LOG_ONLY` exists for this. |
+| C5 | Modes | Session A: cases gateway has no engine (IAM only). Session B: engine attached to cases in `LOG_ONLY`, moved to `ENFORCE` by a one-line tfvars PR after the matrix passes. Live gateway is created in `ENFORCE` with the engine attached before any policy exists, so it denies everything until its policies are created. | Brief step 12. The live gateway fails closed during its own creation. |
+| K1 | Kill switch | `aws_ssm_parameter` `/rl/agent/enabled`, String, initial `true`, `ignore_changes = [value]`. The live handler reads it on every call with a cache of at most 10 seconds. Any read error means disabled. Answer: `{"error": "agent disabled", "retryable": false}`. `tools/kill_switch.py on|off` (boto3) is the owner's lever. | Brief step 10. |
+| L1 | Live tool | `SendCommand` with document `rl-evidence`, target by tag `Project = aws-reliability-lab`, then poll for at most 20 seconds. No instance: `{"error": "no_target", "retryable": true}`. Every returned text is stored as `live/<sha256>.txt` before it is returned. | Brief steps 9 and 6. SSM is asynchronous. |
+| O1 | Seeing decisions | Per gateway: delivery sources `APPLICATION_LOGS` (to a log group, 7 days) and `TRACES` (destination type `XRAY`). Decisions are read from spans in `aws/spans` (attribute `aws.agentcore.policy.authorization_decision`) and from the metrics `AllowDecisions`, `DenyDecisions` in `AWS/Bedrock-AgentCore`. | The documentation says the application log holds no decisions; the brief says a community report disagrees. Phase B5 looks and writes down what is there. |
+| O2 | Transaction Search | In `bootstrap/`: log resource policy for `xray.amazonaws.com` on `aws/spans`, `aws_xray_trace_segment_destination = "CloudWatchLogs"`, indexing rule `Default`. | It changes the whole account, so the admin applies it, not `rl-apply`. Removing the resource does not switch it back; the ADR says so. |
+| M1 | Decision matrix | `gateway/tests/decision_matrix.yaml`, ≥ 20 rows: `principal`, `gateway`, `tool`, `input`, `expected`, and `layer` (`iam`, `cedar` or `function`). | The extra column says who decides. That is the first understanding question. |
+| P1 | Golden policies | Each role policy is a file `bootstrap/policies/<role>.json.tftpl`. `terraform test` renders it with account `111122223333` and compares it with `bootstrap/tests/golden/<role>.json`. It also asserts that each role has exactly these inline policies and no managed policy. | Brief step 15, in CI, without AWS. One renderer: Terraform. |
+| P2 | Identity proof | `tools/identity_check.py` calls `CheckAccessNotGranted` on the deployed policies of `rl-agent` and `rl-triage`. If the Free plan refuses the API, it runs `SimulatePrincipalPolicy` on the same list and the result file names the method. | Fact in section 0. An honest record is worth more than a skipped check. |
+| X1 | Stand-in: `rl-evidence` | If Brief 3 has not produced it, `infra/` creates a minimal Command document `rl-evidence`: parameter `profile` with `allowedValues`, parameter `pod` with `allowedPattern`, read-only commands. Profiles are the five of Brief 5: `node_disk`, `node_kernel`, `k8s_workload`, `k8s_release`, `backup_status`. | The live role's policy needs the document to exist. |
+| X2 | Stand-in: runbooks | `tools/build_runbook_map.py` reads `runbook_url` from the alert rule files if they exist, else from `gateway/alert_rules.sample.yaml`. Output: `runbook_map.json` (alert → URL and runbook text), built at package time. | Brief step 6: exact lookup, no search. |
+| X3 | Stand-in: node | None is created. Without a node the live tool answers `no_target`. The live happy path is tested in CI with a stubbed SSM client and marked "not run live" in the README until Briefs 1–3 give a node. | The node is a week of work of its own (Brief 1). No acceptance check needs it. |
+
+---
+
+## 4. Prerequisites and owner-only tasks
+
+The AI never does these.
+
+### AWS
+- [ ] Put `reference-agentcore.md` into `docs/`.
+- [ ] `tf-admin` works for Terraform (as in `project45`, section 3 there).
+- [ ] Run `python tools/probe_ai.py --profile tf-admin` (Phase A1). If it stops, stop.
+- [ ] Review the gitignored `bootstrap/terraform.tfvars` and `bootstrap/backend.hcl` (Claude wrote them on 2026-12-14: `claude-ro` as reader, `tf-admin` as the identity behind `rl-apply`, the shared state bucket, key `project46/bootstrap/terraform.tfstate`).
+- [ ] Do **not** apply `project45/bootstrap`: `rl-triage` is created here (section 2).
+- [ ] `python tools/apply.py bootstrap` (as `tf-admin`), then add the printed profile blocks `rl-plan`, `rl-apply`, `rl-triage` to `~/.aws/config`. The snippet already carries the `ca_bundle` from `terraform.tfvars`.
+- [ ] `python tools/apply.py infra` (as `rl-apply`) after each infra PR is merged.
+- [ ] Session B: run `tools/policy_matrix.py`, `tools/identity_check.py`, `tools/kill_switch.py off` and `on`.
+
+### GitHub
+- [ ] Create the public repository `pdobesh/project46`, ruleset and Actions settings as in `project45`. The allowed-actions list (GitHub-owned and `hashicorp/setup-terraform`) is enough for both workflows.
+
+### Local
+- [ ] Set `SSL_CERT_FILE` to the same PEM file as `ca_bundle`. The MCP client uses `httpx`, which does not read the AWS setting.
+
+### Security (review of 2026-12-14)
+- [ ] Account-level S3 Block Public Access on. `rl-apply` cannot change it, so its
+  `s3:PutBucketPolicy` on lab buckets cannot make a bucket public.
+- [ ] Repository settings: fork pull request workflows need approval for all outside contributors.
+- [ ] House rule: code from someone else's pull request runs only in CI. Never `terraform init`,
+  `terraform test`, `pytest` or `update_golden.py` on it locally, and never open such a branch in
+  Claude Code: `.claude/settings.json`, `.claude/agents/*` and `CLAUDE.md` become instructions as soon
+  as the branch is checked out.
+
+---
+
+## 5. Repository layout
+
+```
+.
+├── .github/workflows/        terraform.yml  python.yml  triage.yml (from Brief 5)
+├── bootstrap/                owner applies as tf-admin
+│   ├── roles.tf  transaction_search.tf  variables.tf  outputs.tf  backend.hcl.example
+│   ├── policies/<role>.json.tftpl          one file per role
+│   └── tests/golden/<role>.json  tests/roles.tftest.hcl
+├── infra/                    owner applies as rl-apply
+│   ├── main.tf               buckets, policy engine, kill switch, 2 × module tool-gateway
+│   ├── modules/tool-gateway/ gateway, target, Lambda, log group, deliveries, policies
+│   └── tests/*.tftest.hcl
+├── gateway/
+│   ├── tools.schema.json     the one schema file
+│   ├── policies/*.cedar.tftpl
+│   ├── functions/cases/handler.py   functions/live/handler.py
+│   ├── alert_rules.sample.yaml
+│   └── tests/                decision_matrix.yaml  rendered/*.cedar  expected_tools.yaml  test_*.py
+├── rl_common/                schema.py  policy.py  redact.py  evidence.py  errors.py
+├── agent/                    local.py  mcp_client.py  (Converse loop from Brief 5)
+├── evals/  cases/            from Brief 5; cases/case_map.yaml maps c001… to drills, never uploaded
+├── tools/                    probe_ai.py  apply.py  update_golden.py  check_golden.py
+│                             upload_evidence.py  package_lambda.py
+│                             build_runbook_map.py  migrate_v2.py  policy_matrix.py
+│                             identity_check.py  kill_switch.py
+├── results/gateway/          matrix, saved IAM denial, saved policy denial, identity check
+├── docs/                     adr/0005-tool-gateway-and-policy.md  agentcore-coverage.md
+│                             observations.md  reference-agentcore.md
+└── .claude/  CLAUDE.md  PLAN.md  README.md
+```
+
+---
+
+## 6. Phases
+
+Each phase ends with a checkpoint that must pass before the next one starts.
+
+### Session A — walking skeleton (about five hours)
+
+**A0. Skeleton and the permissions pull request (brief step 0).**
+Copy the Brief 5 tree, `git init`, CLAUDE.md, guard rails (I5). Write `bootstrap/` with `rl-plan`,
+`rl-apply`, `rl-triage`, `rl-tool-cases`, `rl-gateway-cases` (section 7), golden files and
+`roles.tftest.hcl`. Write `tools/apply.py`: `init` with `backend.hcl`, `plan -out`, print the counts,
+refuse a destroy unless `--allow-destroy`, ask for the typed word `apply`, apply the saved plan,
+delete the plan file. Write `terraform.yml`.
+*Checkpoint:* `terraform test` green locally and on the PR; the security agent passes.
+
+**A0 progress (2026-12-14).** Done by Claude and checked locally:
+- [x] Skeleton: `.gitignore` (any `*.tfvars` and `backend.hcl`, `build/`, `*.zip`), `.gitattributes`,
+  version pins, `CLAUDE.md`, `README.md`, ADRs 0001–0002 from Brief 5, security agent adapted to this
+  brief, `.claude/settings.json` (also denies `apply.py`, `probe_ai`, the `rl-apply` profile).
+  `git init -b main` with the noreply identity; nothing committed.
+- [x] `bootstrap/`: five roles from one `for_each` (`roles.tf`), one template per role in
+  `policies/`, the reasons in `policies/README.md`. Provider pinned `>= 6.75.0, < 7.0.0`; lock file
+  refreshed for `windows_amd64` and `linux_amd64`, `init -lockfile=readonly` accepts it.
+- [x] Golden files: `terraform test` compares output `role_documents` with
+  `tests/golden/<role>.json`; on a difference the error message carries the rendered JSON, and
+  `tools/update_golden.py` writes the files from it (`--check` for a dry run).
+- [x] `terraform test`: 8 of 8 runs pass. Two deliberate breaks were caught and reverted: `rl-triage`
+  on `gateway/rl-tools-*` (golden + "cases gateway only" rule) and `bedrock:Invoke*` (golden +
+  wildcard rule).
+- [x] `tools/check_golden.py` with the read-only profile: Access Analyzer `ValidatePolicy` on all ten
+  trust and inline policies, 0 findings (after dropping one redundant policy ARN it flagged); IAM
+  policy simulator, 30 of 30 allow/deny pairs as expected (among them: `rl-triage` denied on the live
+  gateway and on SSM; `CreateGateway` denied without the tag or with another tag value; `PassRole`
+  denied to EC2 and for `rl-apply` itself; `iam:CreateRole`, `iam:PutRolePolicy` denied).
+- [x] `terraform plan -lock=false` with the read-only profile against the real backend: 20 to add
+  (5 roles, 5 inline policies, 10 exclusive locks), 0 to change, 0 to destroy. Nothing was written.
+- [x] `tools/apply.py` with unit tests of the plan summary and the destroy guard (6 of 6 pass);
+  `terraform.yml` (matrix per module) and `python.yml`, actions pinned by SHA, no AWS.
+- [x] Security gate (`public-repo-security`, working tree, no commits, no remote): **PASS**. Not
+  checked yet: GitHub settings and commit authors (no repository, no commits), Trivy (not installed),
+  the lock file on the Linux runner (no CI run yet).
+- [x] Second, independent review "as an attacker" before publishing (2026-12-14): no critical
+  finding. Fixed the same day and re-checked (`terraform test` 8 of 8, Access Analyzer 0 findings,
+  simulator 38 of 38, pytest 23 of 23):
+  - `tools/update_golden.py` took role names from test output, which a pull request controls, and
+    wrote `<name>.json` without a check (`../../.claude/settings` would have written a file outside
+    `tests/golden/`). Now only `rl-[a-z0-9-]+` inside `tests/golden/` is written.
+  - `tools/apply.py` and `update_golden.py` found `git` and `terraform` with `shutil.which`, which on
+    Windows tries the current directory first. Now PATH only, and an executable inside the repository
+    is refused. `apply.py` runs the git check before the first `terraform` call, and refuses a module
+    with a provider other than `hashicorp/aws` in its lock file, a `provisioner` or a non-local module
+    source (`terraform plan` runs as the apply identity before the typed confirmation).
+  - Every S3 statement carries `s3:ResourceAccount` (`bootstrap/policies/README.md`).
+  - `.gitignore` also covers `*.tfvars.json`, `*.auto.tfvars.json`, `.terraformrc`, `terraform.rc`
+    and JSON plan files.
+  - What is left for the owner is in section 4 ("Security").
+- [ ] First commits (owner's go-ahead): the skeleton on `main`, `bootstrap/` and the tools on a
+  branch for the permissions pull request.
+
+Owner, to finish A0: create the repository and settings (section 4), then the pull request goes up.
+
+**A1. Probe (brief step 1, owner).**
+`tools/probe_ai.py`, boto3 only: Bedrock quotas for Nova Lite from Service Quotas; one Converse
+call; create a throw-away role that trusts `bedrock-agentcore.amazonaws.com`, create one gateway
+(`AWS_IAM`, MCP), delete it; create and delete one policy engine; delete the role in `finally`; one
+`CheckAccessNotGranted` call. It prints every error in full, and from the successful responses the
+gateway ID, the gateway URL and the MCP versions the service accepted.
+*Checkpoint:* gateway and engine created and deleted. Quota zero or a throttled first call: stop,
+only AWS Support can help. Then the owner applies `bootstrap/`.
+
+**A2. `rl_common` and schema 2 (brief steps 2 and 3).**
+Move `redact.py` and the policy table, add `schema.py` (S1), `evidence.py` (cut, redact, S2),
+`errors.py` (S4). `tools/migrate_v2.py` is idempotent and has `--check`: it rewrites
+`expected.json`, `baseline.json` and stored proposals (`evidence_refs` → `evidence_ids` computed from
+the recorded tool text, `proposal` → `summary`, new fields null). Old recordings fail the request
+hash by design, because the tools changed. They move to `recordings/v1/`, and one new live run
+through the gateway is recorded in A7.
+*Checkpoint:* pytest green; `migrate_v2.py --check` reports nothing to do on a second run.
+
+**A3. Buckets and evidence upload (brief step 4).**
+`infra/`: `rl-evidence-<ACCOUNT_ID>-eu-north-1` (prefixes `cases/`, `live/`) and
+`rl-artifacts-<ACCOUNT_ID>-eu-north-1` (versioned). Both: public access block, SSE-S3, TLS-only
+bucket policy, tags. `tools/upload_evidence.py` takes a case directory and `case_map.yaml`, uploads
+only `*.txt` as `cases/c001/<profile>.txt`, and exits with an error if a file of any other type is
+named.
+*Checkpoint:* the bucket lists only `.txt` keys under `cases/c0NN/`; no case name appears in a key.
+
+**A4. Tool functions (brief step 6).**
+`gateway/functions/cases/handler.py` with both tools, input checks (S5), cut, redaction, evidence
+ID, error bodies. `tools/build_runbook_map.py` (X2), `tools/package_lambda.py` (T5). Tests run the
+handler on recorded evidence with a stubbed S3 client and a fake `client_context`.
+*Checkpoint:* pytest green without credentials; a seeded fake key in the evidence does not appear
+in any returned text.
+
+**A5. Module `tool-gateway`, first instance (brief step 5).**
+Gateway `rl-tools-cases`, target `cases` with `gateway_iam_role {}`, Lambda `rl-tool-cases`, log
+group. Variables for the policy engine and trace delivery are off for now. `terraform test` with a
+mocked provider asserts: authorizer `AWS_IAM`, no search type, timeout 30, no VPC, retention 7,
+names with hyphens, tags present. Owner applies.
+*Checkpoint:* the plan shows only resources named `rl-*`; apply ends without a permission error.
+If one appears, add exactly the named action in a new permissions PR.
+
+**A6. MCP client and smoke test (brief step 7).**
+`agent/mcp_client.py`: `aws_iam_streamablehttp_client(endpoint, aws_region="eu-north-1",
+aws_service="bedrock-agentcore")` from `mcp-proxy-for-aws`, credentials from the `rl-triage`
+profile. `python -m agent.mcp_client --smoke` lists the tools and calls `get_runbook`.
+*Checkpoint:* two tools listed; `get_runbook` returns a text with an evidence ID. The same call
+with the `default` profile is refused (first saved IAM denial).
+
+**A7. `agent/local.py` (brief step 8).**
+The Converse loop of Brief 5 with the two gateway tools, `source` set by code (S3), evidence ID
+check (S2), policy table and schema 2 on the result.
+*Checkpoint — Session A demo:* `python -m agent.local --case c001` prints a valid version 2
+proposal. The run log lists every tool call with the gateway URL it went to.
+
+### Session B — live gateway and policy (about five hours)
+
+**B1. Second permissions PR.** `bootstrap/`: `rl-tool-live`, `rl-gateway-live`, `rl-agent`,
+Transaction Search (O2), golden files. Owner applies.
+
+**B2. Kill switch and live tool (brief steps 9 and 10).** Parameter (K1), document stand-in (X1),
+`functions/live/handler.py` (L1). Tests with stubbed SSM and S3: disabled, read error, no target,
+timeout after 20 seconds, success stored under `live/<sha256>.txt`.
+
+**B3. Policy engine and policies (brief step 12).** Engine `rl_tools`, templates (C2, C3), golden
+renders. Attach to cases in `LOG_ONLY`. Create the second module instance `rl-tools-live` in
+`ENFORCE`. Policies depend on their target.
+*Checkpoint:* all four policies reach the active state with default validation.
+
+**B4. Matrix, offline (brief step 14).** `decision_matrix.yaml` (section 8). pytest builds the
+Cedar request the way the gateway does and asks `cedarpy`; rows with layer `iam` are checked
+against the golden role policies; rows with layer `function` call the handler.
+*Checkpoint:* `gateway.yml` green.
+
+**B5. Seeing decisions (brief step 13).** Turn on both deliveries for both gateways. Send three
+calls as `rl-triage` in `LOG_ONLY`: one allowed, one with `source: "live"`, one with a bad profile.
+Read the spans and both metrics. Fix C4 from the principal value in the span. Read the application
+log too and write what it holds into `docs/observations.md`.
+
+**B6. Matrix live, then `ENFORCE` (brief step 14).** `tools/policy_matrix.py --profile rl-triage`.
+In `LOG_ONLY` it reads the decision from the span; the response is not changed by the policy. Then
+the tfvars PR moves cases to `ENFORCE`, the owner applies, and the matrix runs again and reads the
+decision from the response. Save the IAM denial for the live gateway and one policy denial with
+its span. SHOULD: compare the tool list each role sees with `expected_tools.yaml`.
+
+**B7. Identity proof and kill switch (brief steps 10, 11 and 15).** `identity_check.py` (P2) for
+`rl-agent` and `rl-triage` on SSM, Lambda invoke, the state bucket, IAM, Step Functions and EC2.
+`kill_switch.py off`, call both live tools, save the two `agent disabled` answers, `on` again.
+
+**B8. Documents.** ADR 0005 (brief step 16), README with the matrix table and its footer sentence,
+`docs/agentcore-coverage.md`, answers to the understanding check, the exception to the tagging
+rule (targets and policies have no tags). OPTIONAL: cost per 1,000 tool calls with the date.
+SHOULD, only if the tree has `app/`: log method, path and User-Agent on 4xx and 5xx, then record
+the drills again.
+
+---
+
+## 7. Roles and their permissions
+
+All resources are in `eu-north-1` and in this account. "Own logs" means `logs:CreateLogStream` and
+`logs:PutLogEvents` on the function's own log group.
+
+| Role (path) | Trusted by | Allowed |
+|---|---|---|
+| `rl-triage` (`/`) | `claude-ro` | `bedrock:InvokeModel` on Nova Lite (Brief 5). `bedrock-agentcore:InvokeGateway` on `gateway/rl-tools-cases-*`. |
+| `rl-agent` (`/rl/`) | `bedrock-agentcore.amazonaws.com` (Brief 7) | Two business permissions: `bedrock:InvokeModel` on Nova Lite, `InvokeGateway` on both gateways. Plus telemetry for Runtime: log streams and events under `/aws/bedrock-agentcore/runtimes/*`, X-Ray segment writes, `cloudwatch:PutMetricData` limited to the namespace `bedrock-agentcore`. |
+| `rl-tool-cases` (`/rl/`) | `lambda.amazonaws.com` | `s3:GetObject` on `rl-evidence-…/cases/*`. Own logs. |
+| `rl-tool-live` (`/rl/`) | `lambda.amazonaws.com` | `ssm:SendCommand` on `document/rl-evidence` and on instances with `ssm:resourceTag/Project = aws-reliability-lab`. `ssm:ListCommandInvocations`, `ssm:GetCommandInvocation` (these two have no resource-level form; the ADR notes it). `s3:PutObject` on `rl-evidence-…/live/*`. `ssm:GetParameter` on `parameter/rl/agent/enabled`. Own logs. |
+| `rl-gateway-cases`, `rl-gateway-live` (`/rl/`) | `bedrock-agentcore.amazonaws.com`, with `aws:SourceAccount` and `aws:SourceArn` of its own gateway pattern | `lambda:InvokeFunction` on its one function. `bedrock-agentcore:GetPolicyEngine` on `policy-engine/rl_tools-*`. `AuthorizeAction` and `PartiallyAuthorizeActions` on the engine and on its own gateway. |
+| `rl-plan` (`/`) | `claude-ro` | Named read actions only: AgentCore `GetGateway`, `ListGateways`, `GetGatewayTarget`, `ListGatewayTargets`, `GetPolicyEngine`, `ListPolicyEngines`, `GetPolicy`, `ListPolicies`, `ListTagsForResource`; Lambda, S3 bucket configuration, log groups and deliveries, the SSM parameter and document, by `Get`/`List`/`Describe` actions on `rl-*` names; read of the two `project46` state keys; `access-analyzer:CheckAccessNotGranted` and `iam:SimulatePrincipalPolicy` for the identity check. |
+| `rl-apply` (`/`) | the owner's admin user | AgentCore: create, get, update, delete, list and tag for gateways and targets on `gateway/rl-tools-*`, for the engine on `policy-engine/rl_tools-*` and for its policies; `InvokeGateway` on `gateway/rl-tools-*` (policy creation calls the gateway). Lambda functions `rl-*`. Buckets `rl-*` (create and configure), `s3:PutObject` on `cases/*` for the upload script. Log groups for the functions and gateways, log delivery sources, destinations and deliveries. The parameter `/rl/agent/enabled` and the document `rl-evidence`. Read and write of `project46/infra/*` in the state bucket. `iam:PassRole` as in I1. Nothing else in IAM. |
+
+Rule for a failed apply: read the denied action from the error, add that one action on the
+narrowest resource in a new permissions PR, update the golden file. Never a wildcard action.
+**OPEN:** the exact log-delivery actions for trace delivery; the first apply in B5 names them.
+Creating a delivery makes CloudWatch Logs or X-Ray update a resource policy. `rl-apply` gets neither
+`logs:PutResourcePolicy` nor `xray:PutResourcePolicy`; the B1 permissions PR puts both resource
+policies into `bootstrap/` instead, next to Transaction Search.
+
+---
+
+## 8. Decision matrix, the rows
+
+| Rows | Principal | Gateway | Tool and input | Expected | Layer |
+|---|---|---|---|---|---|
+| 1–5 | `rl-triage` | cases | `get_evidence`, `case:c001`, each of the five profiles | allow | cedar |
+| 6 | `rl-triage` | cases | `get_runbook`, known alert | allow | cedar |
+| 7 | `rl-triage` | cases | `get_evidence`, `source: "live"` | deny | cedar |
+| 8–9 | `rl-triage` | cases | `source` missing; `source: "c001"` | deny | cedar |
+| 10 | `rl-triage` | cases | profile `shell` | deny | cedar |
+| 11 | `rl-triage` | cases | `source: "case:../live/x"` | error `bad_source` | function |
+| 12 | `rl-triage` | cases | `pod: "a;rm -rf /"` | error `bad_pod` | function |
+| 13–14 | `rl-triage` | live | either tool | deny | iam |
+| 15 | `claude-ro` | cases | `get_runbook` | deny | iam |
+| 16 | `rl-apply` | cases | `get_evidence`, valid input | deny | cedar |
+| 17–18 | `rl-agent` | cases | `get_evidence` valid; `get_runbook` | allow | cedar |
+| 19 | `rl-agent` | live | `get_evidence`, `source: "live"`, valid profile | allow | cedar |
+| 20 | `rl-agent` | live | `get_evidence`, `source: "case:c001"` | deny | cedar |
+| 21 | `rl-agent` | live | `source: "live"`, profile `shell` | deny | cedar |
+| 22 | `rl-agent` | live | `get_runbook` | allow | cedar |
+
+Row 16 is the row that shows why Cedar is needed: `rl-apply` passes IAM (it holds `InvokeGateway`
+so that policy creation works) and is stopped by the policy. Rows 11 and 12 show what Cedar cannot
+do. Rows for `rl-agent` run offline here and live in Brief 7.
+
+---
+
+## 9. Acceptance checks and how each is proven
+
+| Check (from the brief) | Proof |
+|---|---|
+| `python -m agent.local --case c001` prints a valid version 2 proposal through the cases gateway | Phase A7 run log; schema check in the same run |
+| Matrix passes offline in CI and live for `rl-triage`; README table and footer | `gateway.yml`; `results/gateway/matrix-<date>.json`; README |
+| `rl-triage` cannot call the live gateway (IAM) | Saved denial from B6 (HTTP 403 before any policy runs) |
+| A wrong `source` is denied by policy in `ENFORCE` | Saved response and span from B6, metric `DenyDecisions` |
+| With `/rl/agent/enabled = false` every live tool answers `agent disabled` | Two saved answers from B7 and the handler tests |
+| CI is green without AWS credentials | Both workflows have no `id-token` permission, no secret, and a step that fails if an `AWS_*` variable is set |
+
+README footer, word for word: "The matrix shows that the policy does what these rows say. It does
+not show that the rows are complete."
+
+---
+
+## 10. Cost
+
+Prices read from the AgentCore price page on 2026-12-14.
+
+| Item | Price | This brief |
+|---|---|---|
+| Gateway API invocations (`ListTools`, `InvokeTool`) | 0.005 USD per 1,000 | a few hundred calls: under 0.01 USD |
+| Policy authorization requests | 0.000025 USD each (0.025 USD per 1,000) | under 0.01 USD |
+| Lambda, S3, SSM parameter, log groups with 7-day retention | within the free allowance or cents | under 0.10 USD |
+| Nova Lite, one agent run on a case | about 0.002 USD (Brief 5 estimate) | under 0.20 USD with a full re-record |
+| Transaction Search span ingestion | by volume; a few hundred spans | cents; check the bill after B5 |
+| `CheckAccessNotGranted` | billed per check; read the price when the probe shows the API works | about a dozen checks |
+
+Total for the brief: well under 1 USD of the remaining credits. No new budget; the two free ones
+are in use.
+
+---
+
+## 11. Understanding check — drafts
+
+1. **IAM and Cedar; why two gateways.** IAM decides who may reach a gateway (`InvokeGateway` on a
+   gateway ARN) and what each service role may touch. Cedar decides, per caller, which tool with
+   which input. IAM cannot tell tools or inputs apart inside one gateway, so the split between
+   recorded cases and the live node has to be two gateways, each with its own Lambda role and its
+   own mode.
+2. **One call, hop by hop.** `claude-ro` → `sts:AssumeRole` → `rl-triage`. `rl-triage` →
+   `InvokeGateway` on `rl-tools-cases`. The gateway, as `rl-gateway-cases` → `AuthorizeAction` on
+   engine `rl_tools` and the gateway. `rl-gateway-cases` → `lambda:InvokeFunction` on
+   `rl-tool-cases`. The function, as `rl-tool-cases` → `s3:GetObject` on `cases/c001/<profile>.txt`.
+   On the live path the last hop is `rl-tool-live` → `ssm:GetParameter`, `ssm:SendCommand` with
+   `rl-evidence` on the tagged instance, `ssm:GetCommandInvocation`, `s3:PutObject` on `live/*`.
+3. **Why the evaluation identity never reaches the node.** Cedar files are not on that path's last
+   line of defence. `rl-triage` has no `InvokeGateway` on the live gateway, and the only role with
+   `ssm:SendCommand` is `rl-tool-live`, which only the live gateway can invoke. On the cases path
+   no role has any SSM permission, whatever the policies say.
+4. **Why SigV4 and not OAuth.** Every caller is an IAM role in one account. IAM gives identity and
+   the gateway permission with no token service and no client secret. A company with an identity
+   provider would use the `CUSTOM_JWT` authorizer with its OIDC discovery URL, and Cedar would
+   match `AgentCore::OAuthUser` with claims and scopes.
+5. **What Cedar cannot see.** The text a tool returns, and the meaning of free text: no regular
+   expressions, no look at the evidence, no look at the proposal. The function covers the `pod`
+   pattern and redaction; the SSM `allowedPattern` repeats the pattern at the node; the schema and
+   the policy table in `rl_common` cover the proposal.
+
+---
+
+## 12. Risks and open points
+
+| Point | How it is resolved |
+|---|---|
+| **OPEN** create calls for gateway and engine on the Free plan | Probe, Phase A1. Stop rule in the brief. |
+| **OPEN** whether `CreateGateway` also creates a workload identity (then `rl-apply` needs `bedrock-agentcore:CreateWorkloadIdentity`) | The probe prints the field from the create response; add the action to the A0 PR before the bootstrap apply only if it is there. |
+| **OPEN** gateway and engine ID formats (`<name>-<suffix>`) behind the patterns of decision I3 | The probe prints both IDs; adjust the patterns before the bootstrap apply if they differ. |
+| **OPEN** `principal.id`: role ARN or session ARN | First `LOG_ONLY` span, Phase B5 (C4). |
+| **OPEN** one engine on two gateways | Phase B3; fallback two engines, `rl_tools_cases` and `rl_tools_live`. |
+| **OPEN** `inline_payload` built with `dynamic` blocks from JSON | `terraform validate` in A5; fallback `tool_schema { s3 }` pointing at the same file in the artifacts bucket. |
+| **OPEN** accepted MCP versions; tool list filtered per caller in `ENFORCE` | Probe output; the SHOULD test in B6. The documentation page read on 2026-12-14 does not state the filtering. |
+| **OPEN** retention of the service-created log group `aws/spans` | Look in B5; if Terraform cannot own it, the owner sets 7 days once and the README says so. |
+| `CheckAccessNotGranted` refused on the Free plan | P2 fallback; the result file names the method used. |
+| Brief 5 not finished when Session A starts | Phases A0–A6 do not need it. A7 waits. |
+| A stand-in is taken for the real thing | README section "Stand-ins" lists X1–X3 and what replaces each. |
+| Policy creation fails after the target changes (the schema comes from the tools) | Policies depend on the target; a change to `tools.schema.json` re-renders the golden files in the same PR. |
+| Free plan ends 2027-05-09 or the credits run out | Nothing permanent except two small buckets; the budget e-mail is the alarm. |
+
+---
+
+## 13. Out of scope (as in the brief)
+
+The agent on Runtime (Brief 7). `submit_proposal` and approval (Brief 8). AWS Greenlight, Dogwood
+and the IAM agent identity preview: one paragraph in the ADR at most. Also not here: the node and
+the real `rl-evidence` document (Briefs 1–3), and any AWS access from CI (Brief 5b).
+
+---
+
+## Sources checked on 2026-12-14
+
+- AgentCore regions: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html
+- Policy permissions: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-permissions.html
+- Cedar in Policy: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-understanding-cedar.html
+- Enforcement modes: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-enforcement-modes.html
+- Policy metrics: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-policy-metrics.html
+- Observability setup: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-configure.html
+- Policy general availability: https://aws.amazon.com/about-aws/whats-new/2026/03/policy-amazon-bedrock-agentcore-generally-available
+- Services for Free plan accounts: https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html
+- AgentCore prices: https://aws.amazon.com/bedrock/agentcore/pricing/
+- Terraform provider, resources `bedrockagentcore_gateway`, `_gateway_target`, `_policy_engine`, `_policy`, `cloudwatch_log_delivery_source`, `_destination`, `xray_trace_segment_destination`, `xray_indexing_rule`: https://github.com/hashicorp/terraform-provider-aws/tree/main/website/docs/r
+- `mcp-proxy-for-aws`: https://github.com/aws/mcp-proxy-for-aws
