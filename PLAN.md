@@ -5,9 +5,9 @@ served as MCP tools. IAM decides which identity reaches which gateway. A Cedar p
 tool inputs are allowed. Both controls sit outside the model. Everything is built with Terraform,
 applied by the owner, and checked in GitHub Actions without AWS credentials.
 
-Status (2026-12-15): Phase A0 and the A1 probe are merged (pull request #1). The first probe run
-stopped on a quota the lab does not use; the probe is fixed (section 6, A1 progress). Next: the owner
-runs the probe again, then applies `bootstrap/`.
+Status (2026-12-15): Phase A0 is merged (pull request #1). Phase A1 passed: the probe created and
+deleted a gateway and a policy engine, and its answers close three open points (section 6, A1
+results). Next: the owner applies `bootstrap/`.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -280,7 +280,34 @@ account: it counted "Model units per provisioned model" (provisioned throughput,
 that has not bought it) as a model quota. The quotas Brief 6 uses are fine: on-demand Nova Lite
 10 requests and 200,000 tokens per minute in eu-north-1. The probe now stops only on a zero
 **on-demand** quota; provisioned, batch, cross-region and global quotas are printed but do not count.
-- [ ] Owner: `python tools/probe_ai.py --profile tf-admin` again, paste the whole output into the chat.
+- [x] Owner: probe run again from the fixed branch (2026-12-15). Every step OK, exit 0; the clean-up
+  deleted the role, the gateway and the engine. A read-only check afterwards found no gateway, no
+  engine, no workload identity and no `/rl/` role left. **Checkpoint passed.**
+
+**A1 results (2026-12-15).**
+- Converse to `amazon.nova-lite-v1:0` in `eu-north-1` works: 9 tokens, 236 ms.
+- `CheckAccessNotGranted` works on this Free plan account: the live check gave PASS and the cases
+  check FAIL, both as expected. Decision P2 uses it; the `SimulatePrincipalPolicy` fallback stays in
+  the code only for a later refusal.
+- Gateway ID `rl-probe-<hex>-pvauyec9ln` and engine ID `rl_probe_<hex>-e43acjgnj4`: both are
+  `<name>-<10 lowercase letters or digits>`. The patterns of decision I3 (`gateway/rl-tools-*`,
+  `policy-engine/rl_tools*`) match; no change.
+- `CreateGateway` creates a workload identity
+  `workload-identity-directory/default/workload-identity/<gateway ID>`, and `DeleteGateway` removes it.
+  The Service Authorization Reference lists no workload identity action for `CreateGateway` or
+  `DeleteGateway` (its related actions are `SynchronizeGatewayTargets`, `TagResource`, `iam:PassRole`
+  and, only with a template, `iam:PassWorkloadIdentityTemplate`). The probe ran as an admin, so it
+  cannot show whether the service checks one anyway. **Not added to `rl-apply`.** If the first `infra/`
+  apply is denied an identity action, add exactly that action on
+  `workload-identity-directory/default/workload-identity/rl-tools-*` (and the directory, if the denial
+  names it) in a permissions pull request.
+- MCP versions the service accepts: `2025-03-26`, `2025-06-18`, `2025-11-25`, `2026-07-28`. A gateway
+  created without `protocolConfiguration` reports none. Decision T2 pins one; A3 picks the newest
+  one the agent's MCP client supports.
+- A new policy engine comes with a policy information provider `BedrockGuardrails` (content filter,
+  sensitive information, prompt attack; IAM credentials, `bedrock-runtime` in this region). The lab's
+  Cedar policies do not call it. If a policy ever does, the caller's identity will need the matching
+  Guardrails permission: a permissions pull request, not a wider role.
 
 **A2. `rl_common` and schema 2 (brief steps 2 and 3).**
 Move `redact.py` and the policy table, add `schema.py` (S1), `evidence.py` (cut, redact, S2),
@@ -485,15 +512,15 @@ are in use.
 
 | Point | How it is resolved |
 |---|---|
-| **OPEN** create calls for gateway and engine on the Free plan | Probe, Phase A1. Stop rule in the brief. |
-| **OPEN** whether `CreateGateway` also creates a workload identity (then `rl-apply` needs `bedrock-agentcore:CreateWorkloadIdentity`) | The probe prints the field from the create response; add the action to the A0 PR before the bootstrap apply only if it is there. |
-| **OPEN** gateway and engine ID formats (`<name>-<suffix>`) behind the patterns of decision I3 | The probe prints both IDs; adjust the patterns before the bootstrap apply if they differ. |
+| **RESOLVED** create calls for gateway and engine on the Free plan | Probe 2026-12-15: both created, READY and ACTIVE, and deleted (A1 results). |
+| **RESOLVED** whether `CreateGateway` also creates a workload identity | It does, and `DeleteGateway` removes it. The documentation lists no identity action for either call, so `rl-apply` gets none now; a denial in the first `infra/` apply adds exactly the denied action (A1 results). |
+| **RESOLVED** gateway and engine ID formats (`<name>-<suffix>`) behind the patterns of decision I3 | Both are `<name>-<10 characters>`; the patterns stay (A1 results). |
 | **OPEN** `principal.id`: role ARN or session ARN | First `LOG_ONLY` span, Phase B5 (C4). |
 | **OPEN** one engine on two gateways | Phase B3; fallback two engines, `rl_tools_cases` and `rl_tools_live`. |
 | **OPEN** `inline_payload` built with `dynamic` blocks from JSON | `terraform validate` in A5; fallback `tool_schema { s3 }` pointing at the same file in the artifacts bucket. |
-| **OPEN** accepted MCP versions; tool list filtered per caller in `ENFORCE` | Probe output; the SHOULD test in B6. The documentation page read on 2026-12-14 does not state the filtering. |
+| **OPEN** tool list filtered per caller in `ENFORCE` | The SHOULD test in B6. The documentation page read on 2026-12-14 does not state the filtering. Accepted MCP versions are known from the probe (A1 results). |
 | **OPEN** retention of the service-created log group `aws/spans` | Look in B5; if Terraform cannot own it, the owner sets 7 days once and the README says so. |
-| `CheckAccessNotGranted` refused on the Free plan | P2 fallback; the result file names the method used. |
+| `CheckAccessNotGranted` refused on the Free plan | Not the case on 2026-12-15 (A1 results). The P2 fallback stays; the result file names the method used. |
 | Brief 5 not finished when Session A starts | Phases A0–A6 do not need it. A7 waits. |
 | A stand-in is taken for the real thing | README section "Stand-ins" lists X1–X3 and what replaces each. |
 | Policy creation fails after the target changes (the schema comes from the tools) | Policies depend on the target; a change to `tools.schema.json` re-renders the golden files in the same PR. |
