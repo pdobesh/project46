@@ -11,8 +11,9 @@ results). `bootstrap/` is applied: five roles, `rl-triage` taken over from `proj
 checked against its golden file in IAM (section 6, "Bootstrap applied"). Phase A2 is done in two
 pull requests: A2a, the package `rl_common/` with schema 2 (merged), and A2b, the Brief 5 tree on
 schema 2 with `tools/migrate_v2.py` (section 6, "A2b progress"), both merged. Phase A3 is done: the
-two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied"). Next: A4, the tool
-functions.
+two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied"). Phase A4, the tool
+function of the cases gateway, is written and tested without AWS (section 6, "A4 progress"). Next:
+A5, the module `tool-gateway`.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -530,6 +531,65 @@ ID, error bodies. `tools/build_runbook_map.py` (X2), `tools/package_lambda.py` (
 handler on recorded evidence with a stubbed S3 client and a fake `client_context`.
 *Checkpoint:* pytest green without credentials; a seeded fake key in the evidence does not appear
 in any returned text.
+
+**A4 progress (2026-12-15).** Done by Claude and checked locally, without AWS:
+- [x] `gateway/tools.schema.json` (T3): `get_evidence` (`source`, `profile`, optional `pod`) and
+  `get_runbook` (`source`, `alert`). Only keys of the AgentCore tool definition (name, description,
+  inputSchema with type, description, properties, required), so A5 can pass it to `inline_payload`
+  as it is; the rules JSON cannot carry there (S5) live in `gateway/functions/tool_input.py`. Both
+  tools require `source`: the code writes it into every call (S3), so Cedar can test it on both, and
+  A7 drops it from the model's spec.
+- [x] `gateway/functions/tool_input.py`, shared with the live function of Session B: the tool name
+  from `client_context.custom["bedrockAgentCoreToolName"]`, split on `___`, with the function's own
+  target as the only accepted prefix (T4), else `unknown_tool`; then the arguments, `source` first,
+  each with its own code (`bad_source`, `bad_profile`, `bad_pod`, `bad_alert`), and `bad_input` for
+  an event that is not an object or carries an argument the schema does not list. All with
+  `re.fullmatch`; nothing is corrected or dropped.
+- [x] `gateway/functions/cases/handler.py`, handler `gateway.functions.cases.handler.lambda_handler`,
+  environment `EVIDENCE_BUCKET` (both for A5):
+  - `get_evidence` reads `cases/<cNNN>/<profile>.txt` and names the function's own account, taken
+    from its ARN, as the expected bucket owner. A valid `pod` is accepted and changes nothing,
+    because a recorded case has one text per profile; a bad one is `bad_pod` (matrix row 12).
+  - `get_runbook` looks the alert up in the `runbook_map.json` packed into the zip (X2): the text is
+    "Runbook for alert <name>", the URL and the runbook.
+  - Every success is `rl_common.evidence.prepare()` of the raw text: the same text and evidence ID
+    that `agent.corpus` gives for the same case file, which a test checks for all 75.
+  - S3 errors: the role has no `s3:ListBucket`, so S3 answers a missing key with `AccessDenied`, not
+    `NoSuchKey`. Both are `not_found`; the log line names which one it was. Any other S3 error, a
+    connection error or a timeout is `unavailable`. Choice made here, open to change: widening the
+    role with `s3:ListBucket` only to tell the two apart is not worth a permission.
+  - It raises only on a bug: no `EVIDENCE_BUCKET`, a function ARN without an account, a damaged
+    runbook map, an evidence object over 1 MiB or not UTF-8 (the upload writes neither).
+  - One JSON log line per call: tool, outcome, evidence ID, `truncated`, redaction counts. Never the
+    text; the arguments only once all of them passed.
+  - boto3 is imported on the first S3 read, with 3 s connect and 5 s read timeouts and 3 attempts,
+    inside the 30-second Lambda timeout.
+- [x] Stand-ins (X2), marked in the README: `gateway/alert_rules.sample.yaml` (Prometheus format,
+  four alerts: `NodeFilesystemAlmostFull`, `KubePodOOMKilled`, `KubeDeploymentRolloutStuck`,
+  `DatabaseBackupStale`) and one runbook each in `gateway/runbooks/`. They name the two runbook steps
+  of schema 2, each in exactly one runbook, and agree with the expected answers of the cases. Their
+  URLs point at the files on `main` of this repository.
+- [x] `tools/build_runbook_map.py`: exact alert -> URL and text; stops for a rule without
+  `runbook_url`, an alert name outside the schema 2 pattern, two URLs for one alert, a URL outside
+  the base or naming anything but `<name>.md`, and a missing, empty or non-UTF-8 runbook.
+- [x] `tools/package_lambda.py cases` writes `build/lambda/rl-tool-cases.zip` (gitignored) in the
+  repository layout: the handler, `tool_input.py`, `tools.schema.json`, the runbook map built at
+  that moment and `rl_common/*.py` without tests; 13 files, about 16 KB. Sorted entries, timestamps
+  1980-01-01, mode 0644, deflate level 9: two builds are byte-identical. It refuses a module with a
+  third-party import at module level and a file with a CR line end, and prints the base64 SHA-256
+  that Terraform's `filebase64sha256()` gives.
+- [x] Tests (99 new, `gateway/tests` added to `pytest.ini` and `gateway/**` to `python.yml`):
+  - the handler on every case and profile with a stubbed S3 client and a fake `client_context`;
+  - the checkpoint: each seeded fake of ADR 0002 is in the raw case files, and none is in any
+    returned text or log line;
+  - matrix rows 7 to 12 at the function layer, the tool name forms, the S3 error codes and the
+    bugs that must raise;
+  - the zip, unpacked into an empty folder with boto3, botocore, yaml and jsonschema blocked,
+    answers `get_runbook`.
+- [x] `python -m pytest`: 567 passed.
+- Checked in A6, not before: that the gateway passes only the tool's arguments as the event, that
+  the tool name arrives as `<target>___<tool>`, and how it wraps the returned body. Any extra key in
+  the event ends as `bad_input`, so a wrong guess fails loudly on the first smoke call.
 
 **A5. Module `tool-gateway`, first instance (brief step 5).**
 Gateway `rl-tools-cases`, target `cases` with `gateway_iam_role {}`, Lambda `rl-tool-cases`, log
