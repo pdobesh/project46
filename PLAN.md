@@ -24,8 +24,8 @@ URL in the run log (section 6, "A7 progress"). Session A is done apart from the 
 through the gateway, which the owner starts. Phase B1, the second permissions pull request, is
 merged (pull request #17) and applied (2026-12-16): three roles, Transaction Search and two delivery
 resource policies in `bootstrap/`, all equal to Git (section 6, "B1 progress"). Phase B2 is
-written and planned: the kill switch, the `rl-evidence` document stand-in and the live tool function
-(section 6, "B2 progress"); the owner applies `infra/` after the merge.
+merged (pull request #19) and applied (2026-12-16): the kill switch, the `rl-evidence` document
+stand-in and the live tool function (section 6, "B2 progress"). Next: B3.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -1088,10 +1088,17 @@ timeout after 20 seconds, success stored under `live/<sha256>.txt`.
   - Whole suite: 755 passed (`.venv`); 740 passed and 2 skipped with the CI requirements.
 - [x] `terraform plan -lock=false` of `infra/` as `rl-plan`: 2 to add (the parameter, the document),
   1 to change (`rl-tool-cases`: `source_code_hash` only), 0 to destroy.
-- [ ] Owner: merge, then `python tools/apply.py infra` as `rl-apply`.
-- [ ] After the apply, read-only: `python tools/kill_switch.py status --profile default` says
-  `true`; `describe-document rl-evidence` is `Active` with the two parameters; `rl-tool-cases`
-  answers the smoke test as before.
+- [x] Owner: merged as pull request #19, `python tools/apply.py infra` (as `rl-apply`), 2026-12-16.
+- [x] After the apply, read-only (`claude-ro`, boto3):
+  - `python tools/kill_switch.py status --profile default`: `/rl/agent/enabled = true` (version 1).
+    The parameter is String, Standard, `^(true|false)$`, with the three tags.
+  - `rl-evidence`: `Active`, Command, YAML, `/AWS::EC2::Instance`, version 1, parameters `profile`
+    and `pod`, the three tags. Its content equals `infra/documents/rl-evidence.yaml`.
+  - `rl-tool-cases`: `Active`, last update `Successful`, `CodeSha256` equal to the local zip.
+  - Smoke test of the cases gateway as `rl-triage` (`agent.mcp_client --smoke`, not saved): passed.
+    The runbook has the same evidence ID as in `results/gateway/smoke-2026-12-15.json`, so the move
+    to `common.py` changed nothing a caller sees.
+  - `terraform plan -lock=false` as `rl-plan`: "No changes".
 - **OPEN, needs a node (X3):**
   - How SSM lists a tag-targeted command with no matching instance. The function says `no_target`
     when no invocation is listed 5 seconds after the send.
