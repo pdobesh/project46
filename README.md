@@ -6,8 +6,9 @@ inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AW
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` and `infra/` are applied
 and the cases are uploaded (Phases A0 to A3). The cases gateway is deployed: its tool function
-(Phase A4) and the module `tool-gateway` with one gateway and one target (Phase A5). The plan's
-status line has the details.
+(Phase A4) and the module `tool-gateway` with one gateway and one target (Phase A5). The MCP client
+lists its tools and calls one as `rl-triage`, and an identity without `InvokeGateway` is refused
+(Phase A6). The plan's status line has the details.
 
 | Path | What |
 |---|---|
@@ -18,7 +19,9 @@ status line has the details.
 | `infra/modules/tool-gateway/` | One gateway (`AWS_IAM`, MCP), its Lambda target, the function and its log group; used once per gateway |
 | `gateway/` | The tool schema (`tools.schema.json`), the tool functions (`functions/`), stand-in alert rules and runbooks, and their tests |
 | `rl_common/` | Shared by the tool functions, the agent and the evaluation: proposal schema 2, redaction, the policy table, evidence IDs, tool error bodies |
-| `agent/` | The Brief 5 triage agent on schema 2: Converse loop (`local.py`), evidence tools, answer checks, Bedrock record and replay |
+| `agent/` | The Brief 5 triage agent on schema 2: Converse loop (`local.py`), evidence tools, answer checks, Bedrock record and replay; the MCP client of the gateways (`mcp_client.py`) |
+| `results/gateway/` | Saved gateway checks, masked: the smoke test and the IAM denial |
+| `requirements-agent.txt` | Hashed dependencies for live runs (MCP client, agent); never installed in CI |
 | `evals/` | Evaluation runs, metrics, gates against `evals/baseline.json`, the CI replay step, baseline rules, injection check |
 | `cases/`, `casegen/` | 15 synthetic cases and the generator that builds them from `casegen/specs/` |
 | `recordings/v1/`, `results/agent/v1/` | The Brief 5 live run: recordings as recorded, results migrated to schema 2 |
@@ -72,6 +75,17 @@ X3). Each is replaced by swapping files, not code.
 
 ```powershell
 python tools/check_golden.py       # Access Analyzer validation + IAM policy simulator on the golden files
+```
+
+## Calls to the cases gateway (local)
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-agent.txt
+cd infra; terraform output -json cases_gateway; cd ..   # as rl-plan; gateway_url is never committed
+$env:RL_CASES_GATEWAY_URL = "<gateway_url>"
+.venv\Scripts\python.exe -m agent.mcp_client --smoke --save                           # as rl-triage
+.venv\Scripts\python.exe -m agent.mcp_client --expect-denied --profile default --save # must be refused
 ```
 
 ## Probe and apply (owner only)

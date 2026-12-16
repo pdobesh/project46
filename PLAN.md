@@ -15,8 +15,10 @@ two buckets are applied and the 15 cases are uploaded (section 6, "A3 applied").
 function of the cases gateway, is merged (section 6, "A4 progress"). Phase A5 is done: the module
 `tool-gateway` with the cases gateway (pull request #11) is applied after two permissions pull
 requests (#12 tagging on create, #13 the gateway's workload identity); the gateway and its target
-are `READY` and a new plan shows no changes (section 6, "A5 applied"). Next: A6, the MCP client
-and the smoke test.
+are `READY` and a new plan shows no changes (section 6, "A5 applied"). Phase A6 passed its
+checkpoint: `agent/mcp_client.py` lists the two tools and calls `get_runbook` as `rl-triage`, and
+the read-only user is refused with HTTP 403 (section 6, "A6 progress"). Next: A7, `agent/local.py`
+on the gateway tools.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -159,7 +161,12 @@ The AI never does these.
   Projects off.
 
 ### Local
-- [ ] Set `SSL_CERT_FILE` to the same PEM file as `ca_bundle`. The MCP client uses `httpx`, which does not read the AWS setting.
+- [x] Not needed any more (A6): `SSL_CERT_FILE` for the MCP client. Its HTTP client (`httpx2`) does
+  not read the AWS setting `ca_bundle`, so `agent/mcp_client.py` builds that client itself with the
+  profile's `ca_bundle` (or `AWS_CA_BUNDLE`).
+- [ ] Optional: `py -3.12 -m venv .venv` and
+  `.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-agent.txt`, for running
+  the MCP client and the agent yourself. Claude has done the same for its own runs.
 
 ### Security (review of 2026-12-14)
 - [ ] Account-level S3 Block Public Access on. `rl-apply` cannot change it, so its
@@ -626,7 +633,9 @@ If one appears, add exactly the named action in a new permissions PR.
   handshake with one `server/discover` call, and its default `auto` mode falls back to the handshake
   when a server does not answer that call. `2025-11-25` is the newest handshake version, so a client
   of either era connects. `mcp-proxy-for-aws` 2.0.1 reaches the SDK through `fastmcp` 4, whose era
-  was not checked. **OPEN:** A6 confirms; a change is one variable in `infra/variables.tf`.
+  was not checked. *Confirmed in A6:* a client in `auto` mode agreed on `2025-11-25` after the
+  gateway did not accept `server/discover`. The A6 client does not use `fastmcp`: the proxy's
+  `aws_iam_streamablehttp_client` returns the SDK's own transport.
 - [x] The zip: `tools/apply.py infra` now runs `tools/package_lambda.py cases` with its own Python
   after the git and module checks and before `terraform init`, so the applied zip is built from the
   merged checkout. The build runs without any `AWS_*` variable (finding of the security gate:
@@ -779,6 +788,70 @@ aws_service="bedrock-agentcore")` from `mcp-proxy-for-aws`, credentials from the
 profile. `python -m agent.mcp_client --smoke` lists the tools and calls `get_runbook`.
 *Checkpoint:* two tools listed; `get_runbook` returns a text with an evidence ID. The same call
 with the `default` profile is refused (first saved IAM denial).
+
+**A6 progress (2026-12-15).** *Checkpoint passed.*
+- [x] `agent/mcp_client.py`, two modes:
+  - `--smoke` (profile `rl-triage`) lists the tools and calls `get_runbook` once.
+  - `--expect-denied --profile <name>` passes only when the gateway refuses the profile.
+  - `--save` writes the report to `results/gateway/<smoke|iam-denial>-<date>.json`.
+- [x] The connection:
+  - The endpoint comes from `--endpoint` or `RL_CASES_GATEWAY_URL` (the `gateway_url` of
+    `terraform output -json cases_gateway`). It is never in Git. Anything other than
+    `https://rl-tools-cases-<id>.gateway.bedrock-agentcore.eu-north-1.amazonaws.com/mcp` is refused
+    before a request is signed.
+  - `aws_iam_streamablehttp_client` from `mcp-proxy-for-aws` 2.0.1 signs every request with SigV4
+    (service `bedrock-agentcore`, region `eu-north-1`) using the profile's credentials.
+  - Its `httpx_client_factory` is ours. It verifies TLS with the profile's `ca_bundle`, so
+    `SSL_CERT_FILE` is not needed (section 4).
+  - `mcp.Client(transport, mode="legacy")`: the `initialize` handshake, because the gateways serve
+    only `2025-11-25`. The smoke test fails on any other agreed version. A test checks that the
+    client's version is the default of `mcp_version` in `infra/variables.tf`.
+- [x] What the smoke test checks:
+  - The tools are exactly `cases___<name>` for every tool of `gateway/tools.schema.json`. Any other
+    list fails before a tool is called.
+  - `get_runbook` is called with `source = "case:c001"` set by code (S3) and
+    `alert = "NodeFilesystemAlmostFull"`.
+  - The body has exactly `text`, `evidence_id` and `truncated`, and `evidence_id` is the sha256 of
+    `text` (S2). A tool error body, `is_error` or a mismatched ID fails.
+- [x] What counts as a refusal. The gateway answers an identity without `InvokeGateway` with HTTP
+  403 and a JSON-RPC error of its own: code `-32002`, "Authorization error - Insufficient
+  permissions". The SDK's exception keeps only the JSON-RPC error, and MCP uses `-32002` for other
+  errors too. So a response hook on the HTTP client records every 401 and 403. `--expect-denied`
+  passes only when one was recorded, and any other failure is raised as it is.
+- [x] Masking. Every report goes through `mask()` before it is printed or saved:
+  - request IDs become `<request-id>`. They go first, because the last group of one can be twelve
+    digits, which the account rule would otherwise take, leaving the rest of the ID;
+  - the gateway's suffix becomes `<suffix>`;
+  - the account ID becomes `<account>`, but not twelve digits inside a longer word such as a hash;
+  - then `rl_common.redact` runs.
+  A test checks every file under `results/gateway/` for an account ID, a gateway ID and a request ID.
+- [x] Dependencies:
+  - `requirements-agent.in` is compiled into `requirements-agent.txt` with `pip-compile
+    --generate-hashes`.
+  - Pinned: `mcp-proxy-for-aws` 2.0.1, `mcp` 2.3.0, `httpx2` 2.18.1, `fastmcp` 4.2.10, `boto3` 1.45.0.
+  - It is installed with `--require-hashes` into a local `.venv` (gitignored, Python 3.12). It is
+    never installed in CI.
+  - `boto3`, `httpx2`, `mcp` and the proxy are imported inside the functions that use them, so
+    `pytest` in CI runs the new tests with fakes. One test, of the HTTP client, needs `httpx2`; CI
+    skips it.
+- [x] Tests: 52 in `agent/tests/test_mcp_client.py`, two of them on the saved results.
+- [x] Live, Claude, one call each (CLAUDE.md):
+  - Smoke test as `rl-triage`: version `2025-11-25`; tools `cases___get_evidence` and
+    `cases___get_runbook`; `get_runbook` returned 1084 characters, not truncated, with a matching
+    evidence ID. Saved: `results/gateway/smoke-2026-12-15.json`.
+  - `--expect-denied --profile default` (`claude-ro`): HTTP 403 on `initialize`, one request, code
+    `-32002`. Saved: `results/gateway/iam-denial-2026-12-15.json`, the first saved IAM denial.
+  - Read-only cross-check with the IAM policy simulator, `bedrock-agentcore:InvokeGateway` on the
+    gateway's ARN with `aws:RequestedRegion = eu-north-1`:
+    - `claude-ro`: `implicitDeny`, because ReadOnlyAccess has no `InvokeGateway`;
+    - `rl-triage`: `allowed`, by its inline policy.
+    - Without the region key the simulator says `explicitDeny` for both. That is the region SCP,
+      not a role policy.
+  - A first run in the SDK's default `auto` mode also agreed on `2025-11-25`, after one
+    `server/discover` that the gateway did not accept. A refused profile then sent two requests,
+    `server/discover` and `initialize`, and both got 403. Since then the client uses `legacy`.
+- Observation for B: the gateway's refusal is generic. Unlike an IAM `AccessDenied`, it names
+  neither the action nor the resource.
 
 **A7. `agent/local.py` (brief step 8).**
 The Converse loop of Brief 5 with the two gateway tools, `source` set by code (S3), evidence ID
