@@ -23,7 +23,9 @@ gateway as `rl-triage` and printed a valid version 2 proposal, with every tool c
 URL in the run log (section 6, "A7 progress"). Session A is done apart from the first evaluation
 through the gateway, which the owner starts. Phase B1, the second permissions pull request, is
 merged (pull request #17) and applied (2026-12-16): three roles, Transaction Search and two delivery
-resource policies in `bootstrap/`, all equal to Git (section 6, "B1 progress"). Next: B2.
+resource policies in `bootstrap/`, all equal to Git (section 6, "B1 progress"). Phase B2 is
+written and planned: the kill switch, the `rl-evidence` document stand-in and the live tool function
+(section 6, "B2 progress"); the owner applies `infra/` after the merge.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -1018,6 +1020,85 @@ Transaction Search (O2), golden files. Owner applies.
 **B2. Kill switch and live tool (brief steps 9 and 10).** Parameter (K1), document stand-in (X1),
 `functions/live/handler.py` (L1). Tests with stubbed SSM and S3: disabled, read error, no target,
 timeout after 20 seconds, success stored under `live/<sha256>.txt`.
+
+**B2 progress (2026-12-16).** Written by Claude and checked without writing to AWS:
+- [x] `infra/live.tf`:
+  - `aws_ssm_parameter` `/rl/agent/enabled` (K1): String, created as `true`.
+    - `allowed_pattern = "^(true|false)$"`, so SSM refuses any other value.
+    - The value is `insecure_value` (the provider's attribute for a value that is not a secret),
+      with `ignore_changes = [insecure_value]`: an apply never switches a stopped agent back on.
+  - `aws_ssm_document` `rl-evidence` (X1): a YAML Command document for EC2 instances, content
+    `infra/documents/rl-evidence.yaml`.
+    - Parameter `profile`: `allowedValues` of the five profiles. Parameter `pod`: `allowedPattern`
+      `^([a-z0-9-]{1,63})?$`, default empty.
+    - One `aws:runShellScript` step for Linux, `timeoutSeconds` 15, one read-only branch per profile.
+      `kubectl` only through a helper and only with `get` and `describe`; no file is written.
+    - The pod detail comes from `kubectl describe pod`, never `-o yaml`. Describe prints an
+      environment variable's name and value on one line, the shape the redaction recognises; yaml
+      puts them on two lines, and a literal password there would pass (security gate, B2).
+  - Both carry the three tags. The rights for both are already in `rl-apply` and `rl-plan` (A0).
+- [x] `gateway/functions/live/handler.py` (L1), handler `gateway.functions.live.handler.lambda_handler`:
+  - **Kill switch first**, before the tool name or any argument. Only `"true"` lets a call go on.
+    Any other value, and any read error (a bug or a missing boto3 included), gives
+    `{"error": "agent disabled", "retryable": false}`. A value read is kept 10 seconds; an error is
+    never kept.
+  - `get_evidence`: source exactly `live`. `SendCommand` with `rl-evidence`, target
+    `tag:Project = aws-reliability-lab`, parameters `profile` and `pod` (only if given). Then
+    `ListCommandInvocations`, every page, once a second:
+    - no invocation 5 seconds after the send: `no_target`;
+    - an invocation not finished 20 seconds after the send: `timeout`;
+    - otherwise `GetCommandInvocation` for each instance. The text has one section per instance: a
+      header with the instance and status, standard output, and standard error if any. A failed
+      command is evidence too.
+  - `get_runbook`: the same lookup as on the cases gateway.
+  - **Every success is stored** as `live/<evidence_id>.txt`, with the function's own account as
+    expected bucket owner, after redaction, cut and hash, and before it is returned. A failed store
+    returns `unavailable` and no text.
+  - Timeouts: SSM and S3 clients with 2 + 3 seconds and two attempts, to fit the 30-second Lambda
+    timeout.
+- [x] Shared code moved to `gateway/functions/common.py`:
+  - the entry point with the log line;
+  - the runbook lookup;
+  - the account and AWS error helpers.
+  The cases function uses it unchanged in behaviour (its tests are untouched apart from where they
+  patch the runbook map). Its zip now has a new hash, so the next `infra/` apply updates
+  `rl-tool-cases` in place.
+- [x] `tools/package_lambda.py live` builds `build/lambda/rl-tool-live.zip`. Its tests check that the
+  zip holds the live handler and not the cases handler. The packed handler, run alone without
+  boto3, fails closed with `agent disabled`.
+- [x] `tools/kill_switch.py status|on|off` (K1), boto3, default profile `rl-apply`:
+  - `on`/`off` write `true`/`false` and read the value back;
+  - `status --profile default` only reads.
+- [x] Tests:
+  - `gateway/tests/test_live_handler.py`, with stubbed SSM and S3 and a fake clock (43 tests):
+    - the kill switch: every value but `true`, read errors, the 10-second keep, read before
+      anything else;
+    - `no_target` after 5 s, a late instance, `timeout` after 20 s, one unfinished instance of two;
+    - success with the exact `SendCommand`, redaction before storing, sections in instance order,
+      the cut, `get_runbook` stored too;
+    - SSM and S3 errors, bugs, input checks, unknown tools, the log line.
+  - `gateway/tests/test_evidence_document.py` (44 tests): the document's rules against the
+    function's, one branch per profile, parameters only inside single quotes, `kubectl` only reads,
+    no write command, no file written, the step timeout below the poll limit, the pod detail from
+    `describe` and why.
+  - `tools/tests/test_kill_switch_tool.py` (8 tests).
+  - `infra/tests/live.tftest.hcl` (3 runs): the parameter, the document and its rules, the tags,
+    and both names against `rl-tool-live`'s golden policy. `terraform test` of `infra/`: 14 runs
+    passed.
+  - Whole suite: 755 passed (`.venv`); 740 passed and 2 skipped with the CI requirements.
+- [x] `terraform plan -lock=false` of `infra/` as `rl-plan`: 2 to add (the parameter, the document),
+  1 to change (`rl-tool-cases`: `source_code_hash` only), 0 to destroy.
+- [ ] Owner: merge, then `python tools/apply.py infra` as `rl-apply`.
+- [ ] After the apply, read-only: `python tools/kill_switch.py status --profile default` says
+  `true`; `describe-document rl-evidence` is `Active` with the two parameters; `rl-tool-cases`
+  answers the smoke test as before.
+- **OPEN, needs a node (X3):**
+  - How SSM lists a tag-targeted command with no matching instance. The function says `no_target`
+    when no invocation is listed 5 seconds after the send.
+  - Whether `SendCommand` with tag targets passes `rl-tool-live`'s instance condition
+    `ssm:resourceTag/Project`.
+  Until a node exists, the live tool's only live answer is `no_target`.
+- B3 adds `live` to the packages of `tools/apply.py infra`, with the live instance of the module.
 
 **B3. Policy engine and policies (brief step 12).** Engine `rl_tools`, templates (C2, C3), golden
 renders. Attach to cases in `LOG_ONLY`. Create the second module instance `rl-tools-live` in
