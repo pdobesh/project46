@@ -22,8 +22,8 @@ A7 passed its checkpoint: `python -m agent.local --case c001` ran the agent thro
 gateway as `rl-triage` and printed a valid version 2 proposal, with every tool call and the gateway
 URL in the run log (section 6, "A7 progress"). Session A is done apart from the first evaluation
 through the gateway, which the owner starts. Phase B1, the second permissions pull request, is
-written and planned: three roles, Transaction Search and two delivery resource policies in
-`bootstrap/` (section 6, "B1 progress"); the owner applies it after the merge.
+merged (pull request #17) and applied (2026-12-16): three roles, Transaction Search and two delivery
+resource policies in `bootstrap/`, all equal to Git (section 6, "B1 progress"). Next: B2.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -994,15 +994,26 @@ Transaction Search (O2), golden files. Owner applies.
 - [x] `terraform plan -lock=false` as `claude-ro`: 17 to add, 0 to change, 0 to destroy (3 roles
   with their policy, exclusive lists and attachments, 3 resource policies, the destination and the
   indexing rule). The existing five roles are unchanged.
-- [ ] Owner: merge, then `python tools/apply.py bootstrap` as the admin identity.
-- [ ] After the apply, read-only:
-  - the three roles against their golden files;
-  - `get-trace-segment-destination` says `CloudWatchLogs` and `ACTIVE`;
-  - the rule at 1 %;
-  - both log resource policies and the X-Ray resource policy as in Git.
-  **OPEN:** whether the destination change needs anything the console flow does (the
-  documentation's prerequisites list `application-signals:StartDiscovery` and a service-linked
-  role); the apply shows it.
+- [x] Owner: merged as pull request #17, `python tools/apply.py bootstrap` (as `tf-admin`),
+  2026-12-16.
+- [x] After the apply, read-only as `claude-ro` (boto3, account number replaced by `111122223333`
+  before comparing):
+  - `rl-tool-live`, `rl-gateway-live` and `rl-agent` equal their golden files: path `/rl/`, trust,
+    inline policy, no managed policy, one hour sessions, the three tags. `rl-tool-cases` and
+    `rl-gateway-cases` are unchanged and equal too.
+  - `rl-plan`, `rl-apply` and `rl-triage` differ from their golden files only in the trust
+    principal. That is expected: the golden files are rendered with the test principals
+    `user/reader` and `user/admin`, AWS has the real users, and IAM stores a one-element list as a
+    string. Everything else in their trust policies is equal.
+  - The resource policies `rl-transaction-search`, `rl-gateway-log-delivery` (CloudWatch Logs) and
+    `rl-gateway-trace-delivery` (X-Ray) equal their golden files. The account has no other
+    resource policy in either service.
+  - `GetTraceSegmentDestination`: `CloudWatchLogs`, `ACTIVE`. Indexing rule `Default`:
+    probabilistic, 1 %. The log group `aws/spans` exists.
+  - `terraform plan -lock=false` as `claude-ro`: "No changes".
+  Closed: the destination change needed nothing beyond the Terraform resource; it is `ACTIVE`
+  without the console flow's extra steps. (The admin identity applied it, so this shows nothing
+  about what a narrower identity would need.)
 
 **B2. Kill switch and live tool (brief steps 9 and 10).** Parameter (K1), document stand-in (X1),
 `functions/live/handler.py` (L1). Tests with stubbed SSM and S3: disabled, read error, no target,
