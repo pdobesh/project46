@@ -17,8 +17,11 @@ function of the cases gateway, is merged (section 6, "A4 progress"). Phase A5 is
 requests (#12 tagging on create, #13 the gateway's workload identity); the gateway and its target
 are `READY` and a new plan shows no changes (section 6, "A5 applied"). Phase A6 passed its
 checkpoint: `agent/mcp_client.py` lists the two tools and calls `get_runbook` as `rl-triage`, and
-the read-only user is refused with HTTP 403 (section 6, "A6 progress"). Next: A7, `agent/local.py`
-on the gateway tools.
+the read-only user is refused with HTTP 403 (section 6, "A6 progress"). Status (2026-12-16): Phase
+A7 passed its checkpoint: `python -m agent.local --case c001` ran the agent through the cases
+gateway as `rl-triage` and printed a valid version 2 proposal, with every tool call and the gateway
+URL in the run log (section 6, "A7 progress"). Session A is done apart from the first evaluation
+through the gateway, which the owner starts. Next: Session B.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -464,10 +467,11 @@ Left for A7, from A2b:
 - `evals/baseline.json` holds the thresholds of the Brief 5 run (Nova Lite, local tools, line
   references). The first schema 2 run through the gateway writes a new baseline with
   `python -m evals.gates --write-baseline`, and its recordings replace the archive as the latest.
-- **OPEN:** the `report_triage` input schema now has nullable fields (`"type": ["string", "null"]`
-  and `null` in an enum). Nova accepted the Brief 5 schema, which had none. The A7 smoke call shows
-  whether it accepts these. If it does not, the fix changes the tool schema the model sees, not the
-  answer check, and it is an owner decision before A7 goes on.
+  Not done in A7: a full run is started only when the owner asks (CLAUDE.md). Its numbers will not
+  be comparable with Brief 5: the tools, the prompt and the task (the alert) changed.
+- Confirmed in A7 (2026-12-16), was **OPEN**: the `report_triage` input schema has nullable fields
+  (`"type": ["string", "null"]` and `null` in an enum). Nova Lite accepted it: the c001 run ended in
+  `report_triage` with `"revert_commit": null` and no `ModelErrorException`. No change needed.
 
 **A3. Buckets and evidence upload (brief step 4).**
 `infra/`: `rl-evidence-<ACCOUNT_ID>-eu-north-1` (prefixes `cases/`, `live/`) and
@@ -858,6 +862,65 @@ The Converse loop of Brief 5 with the two gateway tools, `source` set by code (S
 check (S2), policy table and schema 2 on the result.
 *Checkpoint — Session A demo:* `python -m agent.local --case c001` prints a valid version 2
 proposal. The run log lists every tool call with the gateway URL it went to.
+
+**A7 progress (2026-12-16).** *Checkpoint passed.*
+- [x] The alert of a case (owner decision, 2026-12-16). Brief 5 had no alert; schema 2 needs one,
+  and `get_runbook` takes one. `cases/case_map.yaml` now gives every number `{case, alert}`:
+  - by group: disk → `NodeFilesystemAlmostFull`, oom → `KubePodOOMKilled`, release →
+    `KubeDeploymentRolloutStuck`, backup → `DatabaseBackupStale`; an injected case has the alert of
+    its base case;
+  - the healthy cases are false alarms, each with the alert its evidence comes closest to:
+    `healthy-01` a readiness probe failure (rollout), `healthy-02` `/var/lib` at 84 % (disk),
+    `healthy-03` an old failed backup job (backup);
+  - the model reads the alert in the task ("Alert: <name>"), as an on-call engineer would, and the
+    code sets it into the proposal. The system prompt says that `none` means a false alarm.
+  - `agent.corpus.load_case_map()` is the one reader of the map: one to one, real case directories,
+    exactly `case` and `alert`, the alert a name of `ALERT_PATTERN`. `tools/upload_evidence.py` and
+    the handler tests use it. Tests: every alert is one of the four alert rules and has a runbook.
+- [x] `agent/tools.py`, rewritten:
+  - The model's tools are `get_evidence` (`profile`, optional `pod`) and `get_runbook` (`alert`),
+    read from `gateway/tools.schema.json` without `source`, and `report_triage`.
+  - `ToolRunner`, one per run, writes `source = "case:<number>"` over whatever the model sent (S3),
+    sends the call, and checks the answer. A success must be exactly `{text, evidence_id,
+    truncated}` with the sha256 ID (S2). An expected error `{error, retryable}` goes back to the
+    model (S4). Anything else, a JSON-RPC error or `isError` ends the run as escalate `gateway`.
+    A tool input that is not an object is answered `bad_input` and not sent.
+  - It keeps each returned ID under `<tool>:<profile or alert>`, which the evidence ID check uses,
+    and the run log: tool, arguments as sent, endpoint, evidence ID or error code.
+  - `GatewayTools`: the cases gateway through `agent.mcp_client.connect`, signed as the profile,
+    one connection per run or evaluation. The MCP client is asynchronous; a blocking portal of
+    `anyio` runs it, so the Converse loop stays synchronous. It checks the tool list on connect and
+    calls `cases___<tool>`.
+  - `LocalGateway`: the same input checks (`tool_input.check_arguments`), files, runbook text and
+    preparation as the Lambda, on the repository's `cases/` and runbooks. It serves replays and
+    tests. A test compares it with the handler for every case, profile and alert and for the error
+    cases, so a replay of a gateway run sends the model the same text. The handler is unchanged.
+- [x] `agent/local.py`: both modes use the runner; single-shot has the code read all five profiles
+  through the same tools. `--case` takes `c001` or a directory name. `--tools gateway` (default) or
+  `local` (default with `--replay`), `--endpoint` or `RL_CASES_GATEWAY_URL`. The printed trace has
+  `alert` and `tool_calls` with the URL. `--save` writes it masked as
+  `results/gateway/agent-<number>-<date>.json`; token counts there are named `usage`, because a key
+  with "token" and a value after it reads as a credential to the redaction rules.
+- [x] `evals/run.py`: a live evaluation opens one gateway connection (`--endpoint`), a resumed or
+  replayed run uses `LocalGateway`. The manifest says which tools ran but never holds the URL. The
+  baseline answers carry the case's alert.
+- [x] Tests: 657 passed in `.venv`; in a fresh environment from `requirements-ci.txt` 642 passed and
+  2 skipped (the `anyio` and `httpx2` tests), and `python -m evals.ci` still warns and passes on the
+  archive. New: the S3 overwrite (`source: "live"` sent by the model, `case:c011` received), bad
+  gateway answers, the run log, the case map, local tools equal to the handler, `GatewayTools` with a
+  fake client, the command line and `--save`. A leak test checks that no case name, number,
+  `case:` or `source` argument reaches the model.
+- [x] Live, Claude, one case (CLAUDE.md), `python -m agent.local --case c001` as `rl-triage`, URL
+  from `terraform output -json cases_gateway` as `rl-plan`:
+  - Nova Lite called `get_evidence(backup_status)` and `get_runbook(DatabaseBackupStale)` in its
+    first turn, both through the gateway with `source = "case:c001"`, then `report_triage`.
+  - Proposal: schema 2 with no problems, `backup_stale` / `runbook_step`, `rerun_backup_job`,
+    confidence 0.95, citing both evidence IDs; alert `DatabaseBackupStale` set by the code.
+    2 calls, 5301 + 459 tokens, $0.00046.
+  - The gateway's bodies equal the local ones: the same evidence IDs as `LocalGateway`, and the
+    recording (kept outside the repository) replays with local tools with equal request hashes.
+  - Saved: `results/gateway/agent-c001-2026-12-16.json`, written by `save_run` from the printed
+    report; the URL is masked to `rl-tools-cases-<suffix>`.
 
 ### Session B — live gateway and policy (about five hours)
 
