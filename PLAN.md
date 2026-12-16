@@ -21,7 +21,9 @@ the read-only user is refused with HTTP 403 (section 6, "A6 progress"). Status (
 A7 passed its checkpoint: `python -m agent.local --case c001` ran the agent through the cases
 gateway as `rl-triage` and printed a valid version 2 proposal, with every tool call and the gateway
 URL in the run log (section 6, "A7 progress"). Session A is done apart from the first evaluation
-through the gateway, which the owner starts. Next: Session B.
+through the gateway, which the owner starts. Phase B1, the second permissions pull request, is
+written and planned: three roles, Transaction Search and two delivery resource policies in
+`bootstrap/` (section 6, "B1 progress"); the owner applies it after the merge.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -927,6 +929,81 @@ proposal. The run log lists every tool call with the gateway URL it went to.
 **B1. Second permissions PR.** `bootstrap/`: `rl-tool-live`, `rl-gateway-live`, `rl-agent`,
 Transaction Search (O2), golden files. Owner applies.
 
+**B1 progress (2026-12-16).** Written by Claude and checked without writing to AWS:
+- [x] Three roles in `bootstrap/roles.tf`, each with one inline policy and a golden file. The table
+  in section 7 is the specification.
+  - `rl-tool-live` (trusted by Lambda):
+    - `ssm:GetParameter` on `parameter/rl/agent/enabled`;
+    - `ssm:SendCommand` in two statements: on `document/rl-evidence`, and on `instance/*` with
+      `ssm:resourceTag/Project = aws-reliability-lab`. `SendCommand` authorizes the document and
+      every target instance, and a document carries no such tag;
+    - `ssm:GetCommandInvocation` and `ssm:ListCommandInvocations` on `"*"` with the region
+      condition (no resource type);
+    - `s3:PutObject` on `live/*` with `s3:ResourceAccount`;
+    - own logs.
+  - `rl-gateway-live`: the same three statements as `rl-gateway-cases`, for `rl-tool-live` and
+    `gateway/rl-tools-live-*`. The gateway trust now loops over both gateways.
+  - `rl-agent`, for Brief 7:
+    - `bedrock:InvokeModel` on Nova Lite;
+    - `InvokeGateway` on exactly `gateway/rl-tools-cases-*` and `gateway/rl-tools-live-*`;
+    - log streams and events under `/aws/bedrock-agentcore/runtimes/rl_agent-*`;
+    - `xray:PutTraceSegments` on `"*"`;
+    - `cloudwatch:PutMetricData` on `"*"` with `cloudwatch:namespace = bedrock-agentcore`.
+    Trust: AgentCore Runtime for `runtime/rl_agent-*` in this account only. That is narrower than
+    the documentation's `:*`; runtime names allow no hyphen (`var.agent_runtime_name`, validated).
+    ECR, the workload access token and `logs:CreateLogGroup` from the documentation's example are
+    left out: the plan names none of them, and Brief 7's first deploy names what is missing.
+- [x] `bootstrap/observability.tf` (decision O2, ADR 0003):
+  - CloudWatch Logs resource policy `rl-transaction-search`, as in the Transaction Search
+    documentation: `xray.amazonaws.com`, `logs:PutLogEvents` on `aws/spans` and
+    `/aws/application-signals/data`, source `arn:aws:xray:…:*`.
+  - `aws_xray_trace_segment_destination = "CloudWatchLogs"` and indexing rule `Default` at 1 %, the
+    free share.
+  - The two delivery resource policies that section 7 moved here, so that `rl-apply` needs neither
+    `logs:PutResourcePolicy` nor `xray:PutResourcePolicy`:
+    - `rl-gateway-log-delivery` (CloudWatch Logs): `delivery.logs.amazonaws.com` may create
+      streams and put events in `/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/rl-tools-*`;
+    - `rl-gateway-trace-delivery` (X-Ray): `xray:PutTraceSegments` only for
+      `logs:LogGeneratingResourceArns` `gateway/rl-tools-*` and delivery sources `rl-*`.
+- [x] Tests:
+  - `roles.tftest.hcl` allows `"*"` for four more actions (the two SSM reads, `PutTraceSegments`,
+    `PutMetricData`).
+  - New rules in it:
+    - `SendCommand` only on the document and only on tagged instances;
+    - writes under `live/` only by `rl-tool-live`;
+    - `PutMetricData` only with the namespace;
+    - the live gateway only for `rl-agent` and `rl-apply`;
+    - `rl-agent`'s exact action set and its two gateways;
+    - exactly two gateway roles;
+    - tool roles trusted by Lambda;
+    - `rl-agent`'s trust;
+    - a runtime name with a hyphen is refused.
+  - `observability.tftest.hcl` (new) compares the resource policies with
+    `tests/golden/resource-policies/` and checks principals, source account and source ARN, the log
+    groups, the X-Ray conditions, the destination and the 1 %.
+  - `terraform test`: 12 runs passed.
+  - `tools/update_golden.py` writes the resource policies too (second marker).
+- [x] `tools/check_golden.py --profile default` (read-only):
+  - Access Analyzer `ValidatePolicy`: 0 findings on 8 trust and 8 inline policies and on the 3
+    resource policies.
+  - `SimulateCustomPolicy`: 63 of 63 as expected, 25 of them new for B1. Examples: `SendCommand` to
+    an untagged instance and to `AWS-RunShellScript` is refused; `PutMetricData` to `AWS/Lambda` is
+    refused; `rl-agent` reaches both gateways and no third.
+- [x] Read-only look at the account before the plan: no CloudWatch Logs resource policy (the limit
+  is 10), no X-Ray resource policy, destination `XRay`, rule `Default` at 0 %, no `aws/spans`.
+- [x] `terraform plan -lock=false` as `claude-ro`: 17 to add, 0 to change, 0 to destroy (3 roles
+  with their policy, exclusive lists and attachments, 3 resource policies, the destination and the
+  indexing rule). The existing five roles are unchanged.
+- [ ] Owner: merge, then `python tools/apply.py bootstrap` as the admin identity.
+- [ ] After the apply, read-only:
+  - the three roles against their golden files;
+  - `get-trace-segment-destination` says `CloudWatchLogs` and `ACTIVE`;
+  - the rule at 1 %;
+  - both log resource policies and the X-Ray resource policy as in Git.
+  **OPEN:** whether the destination change needs anything the console flow does (the
+  documentation's prerequisites list `application-signals:StartDiscovery` and a service-linked
+  role); the apply shows it.
+
 **B2. Kill switch and live tool (brief steps 9 and 10).** Parameter (K1), document stand-in (X1),
 `functions/live/handler.py` (L1). Tests with stubbed SSM and S3: disabled, read error, no target,
 timeout after 20 seconds, success stored under `live/<sha256>.txt`.
@@ -984,7 +1061,9 @@ narrowest resource in a new permissions PR, update the golden file. Never a wild
 **OPEN:** the exact log-delivery actions for trace delivery; the first apply in B5 names them.
 Creating a delivery makes CloudWatch Logs or X-Ray update a resource policy. `rl-apply` gets neither
 `logs:PutResourcePolicy` nor `xray:PutResourcePolicy`; the B1 permissions PR puts both resource
-policies into `bootstrap/` instead, next to Transaction Search.
+policies into `bootstrap/` instead, next to Transaction Search (`bootstrap/observability.tf`, ADR
+0003). Whether a delivery still asks for the caller's `PutResourcePolicy` when a suitable policy
+exists is not documented; the B5 apply shows it.
 
 ---
 
