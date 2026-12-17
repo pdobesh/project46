@@ -1178,6 +1178,29 @@ renders. Attach to cases in `LOG_ONLY`. Create the second module instance `rl-to
     until they are `ACTIVE`.
   - A likely first denial: `TagResource` on the engine's create-time ARN, as the gateway needed in
     A5 (pull request #12). If it comes, a permissions pull request adds exactly that action.
+- [x] First apply (2026-12-16, owner, after pull request #21). Plan as expected: 9 to add, 1 to
+  change, 0 to destroy.
+  - Created: the live function's log group and the function `rl-tool-live`.
+  - Stopped: `CreatePolicyEngine` was denied `bedrock-agentcore:TagResource` on
+    `policy-engine/*`, the create-time placeholder, as `CreateGateway` was in A5.
+  - Not created: the engine, the four policies and the live gateway and its target. The cases gateway
+    was not changed.
+- [ ] Permissions fix (branch `b3-permissions-engine-tag`), one new statement
+  `AgentCoreTagNewPolicyEngine` in `rl-apply`:
+  - Grant: `bedrock-agentcore:TagResource` on `policy-engine/${*}` (IAM's literal asterisk: the
+    placeholder only), with `aws:RequestTag/Project = aws-reliability-lab` and `aws:TagKeys`
+    limited to `Project`, `Repo` and `ManagedBy`. The same form as `AgentCoreTagNewGateway` (#12).
+  - Golden file `rl-apply.json` changes in the same PR. The asserts of `roles.tftest.hcl` from A5
+    already cover it: no statement names every engine, and on a placeholder only `rl-apply` tags,
+    with the lab tag and keys.
+  - `tools/check_golden.py` gets five simulator cases: the placeholder with the lab tags is allowed;
+    another tag key, another Project value, another engine and `rl-plan` are denied.
+  - `bootstrap/policies/README.md` explains both placeholders.
+  - Checks: `terraform test` in `bootstrap/` 12 passed; `tools/check_golden.py` (Access Analyzer
+    and the IAM policy simulator, as `claude-ro`) no findings and 68 of 68 cases as expected;
+    `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: 1 to change, the inline policy of
+    the apply role.
+  - Then the owner applies `bootstrap/` as `tf-admin` and `infra/` again as `rl-apply`.
 - [ ] After the apply, read-only:
   - `GetPolicyEngine` is `ACTIVE`;
   - all four policies are `ACTIVE` with `FAIL_ON_ANY_FINDINGS` (the checkpoint);
