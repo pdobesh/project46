@@ -1362,8 +1362,10 @@ its span. SHOULD: compare the tool list each role sees with `expected_tools.yaml
   refused by the gateway's schema check (`ValidationException`) before the function, and Cedar logged a DENY
   with a policy evaluation error. The tool now expects that (`missing_required`); see `docs/observations.md`,
   "B6". The report of this run is `results/gateway/matrix-2026-12-17-log_only-first-run.json`.
-- [ ] Run again in `LOG_ONLY` with the corrected tool (owner asks) and keep that report as
-  `matrix-2026-12-17-log_only.json`.
+- [x] Run again in `LOG_ONLY` with the corrected tool (owner asked, 2026-12-17): 15 of 15 rows as expected;
+  the report is `results/gateway/matrix-2026-12-17-log_only.json`, the first run stays beside it. The first
+  attempt did not start: the key of `claude-ro` (profile `default`, the source of `rl-triage`) had been
+  replaced and gave `InvalidClientTokenId`; the owner created a new key and wrote it into the profile.
 - [ ] Then the tfvars pull request for `ENFORCE`, the owner's apply, and the run again.
 
 **B7. Identity proof and kill switch (brief steps 10, 11 and 15).** `identity_check.py` (P2) for

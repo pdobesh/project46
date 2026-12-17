@@ -100,3 +100,7 @@ text.
   evaluating to "no policy applies". The tool now expects `denied` for a missing required field in either
   mode (`missing_required`); the matrix has one such row.
 - The caller's session name in the report (`botocore-session-<number>`) is a time stamp, not a secret.
+- **Second run, with the corrected tool: 15 of 15** (`results/gateway/matrix-2026-12-17-log_only.json`). Row 8
+  now expects and gets `denied` with a DENY in the log; every other row is as in the first run.
+- Rows 13 and 14 (IAM) and rows 7 to 12 and 23 are now seen live in `LOG_ONLY`. What the same rows give in
+  `ENFORCE` (the policy denials stopping at the gateway) is the next run.
