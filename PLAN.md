@@ -1286,12 +1286,34 @@ applied. The calls and the reading of spans come after the owner's apply (part 2
     `AllowDecisions` and `DenyDecisions` (namespace `AWS/Bedrock-AgentCore`, dimensions including
     `Mode`, `ToolName`, `PolicyEngine`). B5 still looks at the application log and writes down what it holds.
   - `bedrock-agentcore:AllowVendedLogDeliveryForResource` is listed for memory and payment-manager
-    resources only, not for a gateway; the plan does not grant it.
+    resources only, not for a gateway. **That was wrong in practice**: see "First apply" below.
   - The caller of the delivery calls needs the `logs:*Delivery*` actions the apply role already has;
     the documentation does not say whether `Describe*Deliver*` (resource `*`) or `PutResourcePolicy`
     is also asked for when the resource policies exist. **OPEN:** the apply names what is missing;
     each missing action becomes one narrow permissions pull request (rule in section 7).
-- Next: the owner applies `infra/` (expect 14 to add) after the merge. Then, as `rl-triage` and one
+- **First apply (owner, 2026-12-17), not complete.** Created: the two log groups and the four delivery
+  destinations (6 of 14). Not created: the four delivery sources and the four deliveries. CloudTrail
+  (read as `claude-ro`) shows four `PutDeliverySource` calls refused with `AccessDenied`:
+  `bedrock-agentcore:AllowVendedLogDeliveryForResource` on `gateway/rl-tools-cases-*` and
+  `gateway/rl-tools-live-*`. The AWS documentation lists the action for memory and payment-manager
+  resources only; the service asks for it on a gateway too. The other open question (`Describe*Deliver*`,
+  `PutResourcePolicy`) did not come up. A second apply then stopped with "timeout while waiting for
+  plugin to start", a local start problem of the provider that is not a permission error.
+- [ ] Permissions fix (branch `b5-permissions-vended-logs`), one new statement
+  `AgentCoreVendedLogsForLabGateways` in the apply role: `bedrock-agentcore:AllowVendedLogDeliveryForResource`
+  on `gateway/rl-tools-*`, the same resource as the gateway statement next to it. Golden file changed
+  in the same pull request.
+  - The IAM policy simulator cannot test it: it knows the action for memory and payment-manager
+    resources only and answers `implicitDeny` for a gateway, even under `"Resource": "*"` (checked
+    with `iam:SimulateCustomPolicy`). `tools/check_golden.py` therefore has no case for it, and
+    `tools/tests/test_vended_log_grant.py` pins the statement in the golden files: one grant, this
+    action only, on `gateway/rl-tools-*`, no condition, in no other role, and no AgentCore wildcard
+    in any role.
+  - Checks: `terraform test` in `bootstrap/` 12 passed; `check_golden.py` 68 of 68 as expected;
+    `tools/tests` 132 passed; `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: 1 to
+    change, the inline policy of the apply role.
+- Next: the owner applies `bootstrap/` (the new statement) and then `infra/` again (expect 8 to add:
+  four delivery sources and four deliveries). Then, as `rl-triage` and one
   call each: an allowed `get_evidence`, a `get_evidence` with `source: "live"`, and one with a bad
   profile, all in `LOG_ONLY`; read the spans and both metrics, settle C4 from the principal in the
   span, read the application log, and write `docs/observations.md`.
