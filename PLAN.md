@@ -28,7 +28,9 @@ merged (pull request #19) and applied (2026-12-16): the kill switch, the `rl-evi
 stand-in and the live tool function (section 6, "B2 progress"). Phase B3 is merged (pull requests
 #21 and #22) and applied (2026-12-17) and passed its checkpoint: the policy engine `rl_tools` and its
 four Cedar policies are `ACTIVE`, the cases gateway uses it in `LOG_ONLY` and the live gateway in
-`ENFORCE` (section 6, "B3 progress"). Next: B4.
+`ENFORCE` (section 6, "B3 progress"). Phase B4 is written and tested offline: 23 matrix rows through
+the golden role policies, the rendered Cedar policies in `cedarpy` and the tool function's input check
+(section 6, "B4 progress"); the owner decides on the pull request.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -1220,6 +1222,41 @@ renders. Attach to cases in `LOG_ONLY`. Create the second module instance `rl-to
 Cedar request the way the gateway does and asks `cedarpy`; rows with layer `iam` are checked
 against the golden role policies; rows with layer `function` call the handler.
 *Checkpoint:* `gateway.yml` green.
+
+**B4 progress (2026-12-17).** Written by Claude and checked without AWS, on branch `b4-matrix-offline`.
+The workflow that runs it is `python.yml`, which already covers `gateway/**`; there is no `gateway.yml`.
+- `gateway/tests/decision_matrix.yaml`: 23 rows, ids 1 to 22 as in section 8 plus row 23. Fields:
+  `id`, `principal`, `gateway`, `tool`, `input`, `expected` (`allow`, `deny` or `error:<code>`) and
+  `layer`.
+- `gateway/tests/matrix.py` runs a row through the three layers in the gateway's order and returns the
+  layer that decided and the outcome:
+  - IAM: `InvokeGateway` on the gateway ARN, read from the golden role policies; a caller with no
+    golden file (`claude-ro`) has no grant, which `tools/check_golden.py` proves against the simulator.
+  - Cedar: the four rendered policies as one set in `cedarpy`, with the request the gateway builds
+    (principal `AgentCore::IamEntity` with `id` the assumed-role ARN, action `<target>___<tool>`, the
+    gateway as resource, the arguments as `context.input`).
+  - Function: `tool_input.check_arguments`; the function rows are also run through the real cases
+    handler and must give the same error code.
+- `gateway/tests/test_decision_matrix.py` (57 tests):
+  - Each row, twice: the principal id with and without the session name. The two forms must agree,
+    because decision C4 (what `principal.id` holds) is read from a span in B5.
+  - The deciding layer must equal the row's `layer`: a row cannot name Cedar for a call that IAM
+    already stops.
+  - Coverage: every layer, every caller, every policy has an allowing row, and the matrix does not only
+    say yes.
+  - Three mutation checks: a cases policy without its source test, one without its profile list, and
+    the apply role slipped into a permit each make a row fail.
+- `cedarpy==4.12.2` is pinned in `requirements-ci.in` and `requirements-ci.txt` with the hashes of the
+  `windows_amd64` and `manylinux_2_17_x86_64` wheels (Python 3.12, no dependencies). The CI install
+  still passes `--require-hashes --no-deps`, and boto3 is still absent.
+- **Row 11 differs from section 8 on purpose.** `case:../live/x` is stopped by Cedar, not by the function:
+  the policy needs `case:c*` and `case:.` does not match. What Cedar cannot test is "c" plus three
+  digits, so row 11 now uses `case:c../live/x`, which passes Cedar and ends as `bad_source` in the
+  function. Row 23 keeps the plan's input and expects a Cedar deny. Section 8 below is left as written;
+  the YAML header explains the change.
+- Checks: `pytest` in `.venv` 845 passed; in a fresh venv from `requirements-ci.txt` alone (no boto3)
+  830 passed, 2 skipped (the two that need the agent's packages, which CI does not install).
+- Limit: cedarpy's Cedar release can differ from the one inside AgentCore. B6 runs the same rows live.
 
 **B5. Seeing decisions (brief step 13).** Turn on both deliveries for both gateways. Send three
 calls as `rl-triage` in `LOG_ONLY`: one allowed, one with `source: "live"`, one with a bad profile.
