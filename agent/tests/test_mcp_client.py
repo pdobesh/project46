@@ -108,6 +108,20 @@ def test_any_other_endpoint_is_refused_before_anything_is_signed(url):
         mcp_client.check_endpoint(url)
 
 
+def test_connect_signs_for_either_lab_gateway_and_nothing_else():
+    """The live matrix (B6) calls both gateways; the agent's own check stays cases-only (tests above)."""
+    live = URL.replace("rl-tools-cases-", "rl-tools-live-")
+    assert mcp_client.check_lab_endpoint(URL) == URL
+    assert mcp_client.check_lab_endpoint(live) == live
+    for url in (None, "", URL.replace("https://", "http://"), URL.replace("eu-north-1", "eu-west-1"),
+                URL.replace("rl-tools-cases-abcde12345", "other-gateway-abcde12345"), URL + "/extra",
+                live.replace(".amazonaws.com", ".amazonaws.com.example.net"), "https://example.com/mcp"):
+        with pytest.raises(ValueError):
+            mcp_client.check_lab_endpoint(url)
+    with pytest.raises(ValueError):
+        mcp_client.check_endpoint(live)  # the agent still reaches the cases gateway only
+
+
 def test_main_refuses_a_bad_endpoint_with_exit_2(monkeypatch, capsys):
     monkeypatch.setattr(mcp_client, "caller_of", lambda profile: pytest.fail("no AWS call for a bad endpoint"))
     assert mcp_client.main(["--smoke", "--endpoint", "https://example.com/mcp"]) == 2
