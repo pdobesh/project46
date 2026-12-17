@@ -76,12 +76,22 @@ def principal_of(arn: str) -> str:
 # --- what each row should give -------------------------------------------------------------------
 
 
+def missing_required(row: dict) -> bool:
+    """True when the call leaves out a field the tool's input schema requires (the gateway refuses it)."""
+    required = matrix.SCHEMAS[row["tool"]].get("required", [])
+    return any(name not in row["input"] for name in required)
+
+
 def expectation(row: dict, mode: str) -> dict:
     """{"decision", "response"} the row should give with the gateway in this mode (LOG_ONLY or ENFORCE)."""
     gateway_arn = render.TEST_GATEWAY_ARNS[row["gateway"]]
     if not matrix.iam_allows(row["principal"], gateway_arn):
         return {"decision": None, "response": "iam_denied"}
     allowed = matrix.cedar_allows(row["principal"], False, row["gateway"], row["tool"], row["input"])
+    if missing_required(row):
+        # Seen in B6 (row 8): the gateway checks the tool's input schema before the function, in either
+        # mode, and answers a ValidationException; the policy engine logs a DENY (evaluation error).
+        return {"decision": "DENY", "response": "denied"}
     code = matrix.function_error(row)
     if not allowed and mode == "ENFORCE":
         response = "denied"

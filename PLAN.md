@@ -1358,8 +1358,12 @@ its span. SHOULD: compare the tool list each role sees with `expected_tools.yaml
   fakes; wrong response, wrong decision, wrong caller and a missing log event each fail; the report holds no
   account id and no evidence text. Whole suite passes; the read of the gateways as `claude-ro` returns cases
   `LOG_ONLY` and live `ENFORCE`.
-- [ ] Owner asks for the live run in `LOG_ONLY`: `tools/policy_matrix.py --profile rl-triage --save` (15 calls
-  on the cases gateway and 2 refused connections to the live gateway; about 3 minutes for the log).
+- [x] Live run in `LOG_ONLY` (owner asked, 2026-12-17): 14 of 15 rows as expected. Row 8 (no `source`) was
+  refused by the gateway's schema check (`ValidationException`) before the function, and Cedar logged a DENY
+  with a policy evaluation error. The tool now expects that (`missing_required`); see `docs/observations.md`,
+  "B6". The report of this run is `results/gateway/matrix-2026-12-17-log_only-first-run.json`.
+- [ ] Run again in `LOG_ONLY` with the corrected tool (owner asks) and keep that report as
+  `matrix-2026-12-17-log_only.json`.
 - [ ] Then the tfvars pull request for `ENFORCE`, the owner's apply, and the run again.
 
 **B7. Identity proof and kill switch (brief steps 10, 11 and 15).** `identity_check.py` (P2) for

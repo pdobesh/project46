@@ -53,7 +53,9 @@ def test_every_row_has_an_expectation_that_agrees_with_the_offline_matrix_in_bot
         code = matrix.function_error(row)
         for mode in ("LOG_ONLY", "ENFORCE"):
             expected = pm.expectation(row, mode)
-            if layer == "iam":
+            if layer != "iam" and pm.missing_required(row):
+                assert expected == {"decision": "DENY", "response": "denied"}, row["id"]  # see the next test
+            elif layer == "iam":
                 assert expected == {"decision": None, "response": "iam_denied"}, row["id"]
             elif layer == "cedar" and outcome == "deny":
                 answer = "denied" if mode == "ENFORCE" else (f"error:{code}" if code else "ok")
@@ -68,6 +70,14 @@ def test_a_deny_still_reaches_the_function_in_log_only_and_stops_at_the_gateway_
     row = next(r for r in rows() if r["id"] == 7)  # source "live" on the cases gateway
     assert pm.expectation(row, "LOG_ONLY") == {"decision": "DENY", "response": "error:bad_source"}
     assert pm.expectation(row, "ENFORCE") == {"decision": "DENY", "response": "denied"}
+
+
+def test_a_call_without_a_required_field_is_refused_by_the_gateway_in_either_mode():
+    """Seen live in B6 (row 8): the gateway validates the input schema before the function runs."""
+    missing = [r for r in rows() if pm.missing_required(r)]
+    assert [r["id"] for r in missing] == [8]
+    for mode in ("LOG_ONLY", "ENFORCE"):
+        assert pm.expectation(missing[0], mode) == {"decision": "DENY", "response": "denied"}
 
 
 def test_the_iam_rows_have_no_decision_because_the_connection_is_refused_first():
@@ -182,6 +192,8 @@ def answer_like_log_only(name: str, arguments: dict) -> object:
     """The function's own answers, as in LOG_ONLY: the policy changes nothing."""
     tool = name.split("___", 1)[1]
     row = next(r for r in rows() if r["gateway"] == "cases" and r["tool"] == tool and r["input"] == arguments)
+    if pm.missing_required(row):  # the gateway's own schema check, before the function
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text="ValidationException - Missing required field(s)")], is_error=True, structured_content=None)
     code = matrix.function_error(row)
     return text_result({"error": code, "retryable": False}) if code else text_result(evidence_body())
 
