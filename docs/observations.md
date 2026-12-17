@@ -75,6 +75,28 @@ group has 7-day retention and is readable by the read-only user.
 
 ### Not seen yet
 
-- The live gateway, which has had no call.
 - A decision in `ENFORCE`, in the response and in the log.
 - Which entry in `aws/spans` carries the decision once the mode is `ENFORCE`.
+
+## B6: the live matrix in LOG_ONLY (2026-12-17)
+
+`tools/policy_matrix.py --profile rl-triage`: 15 rows (1 to 14 and 23), cases gateway in `LOG_ONLY`, live
+gateway in `ENFORCE`. 14 rows behaved as the offline matrix said; one did not. The report of that run is
+`results/gateway/matrix-2026-12-17-log_only-first-run.json`; it holds the evidence ID of each answer and no
+text.
+
+- **Allowed rows (1 to 6, 11, 12):** ALLOW by `cases_get_evidence` (or `cases_get_runbook`), the caller is the
+  role ARN without a session name every time. Rows 11 and 12 pass the policy and are stopped by the function
+  (`bad_source`, `bad_pod`).
+- **Denied rows (7, 9, 10, 23):** DENY, "No policy applies to the request (denied by default).", and the call
+  still reached the function (`bad_source`, `bad_profile`): `LOG_ONLY` changes nothing.
+- **IAM rows (13, 14):** the connection to the live gateway is refused with HTTP 403 before any policy runs;
+  no decision is logged.
+- **Row 8 (no `source`) differed.** The offline model expected the function's `bad_source`. The gateway never
+  called the function: it answered a `ValidationException` ("Missing required field(s): 'source'") from the
+  tool's input schema, in `LOG_ONLY` too. The engine logged a DENY for it with the reason "Authorization denied
+  due to policy evaluation errors: Property source is missing but required", and no determining policy. So the
+  gateway validates the schema before the function, and Cedar fails on a missing attribute instead of
+  evaluating to "no policy applies". The tool now expects `denied` for a missing required field in either
+  mode (`missing_required`); the matrix has one such row.
+- The caller's session name in the report (`botocore-session-<number>`) is a time stamp, not a secret.
