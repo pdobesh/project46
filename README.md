@@ -4,6 +4,11 @@ The triage agent's read-only evidence tools move behind two Amazon Bedrock Agent
 served as MCP tools. IAM decides which identity reaches which gateway; a Cedar policy decides which tool
 inputs are allowed. Both controls sit outside the model. Region `eu-north-1`, AWS Free plan account.
 
+> **This repository is a record from 2026-12-17.** The infrastructure and its Terraform state were taken over by
+> `project47` (Brief 7); nothing is planned or applied from here any more. Phases A0 to B5 are done and the live
+> matrix passed 15 of 15 rows with the cases gateway in `LOG_ONLY`; switching it to `ENFORCE` happens in
+> `project47`. See "Handover to project47" in [PLAN.md](PLAN.md).
+
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: `bootstrap/` and `infra/` are applied
 and the cases are uploaded (Phases A0 to A3). The cases gateway is deployed: its tool function
 (Phase A4) and the module `tool-gateway` with one gateway and one target (Phase A5). The MCP client
