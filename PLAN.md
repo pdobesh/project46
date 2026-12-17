@@ -28,9 +28,11 @@ merged (pull request #19) and applied (2026-12-16): the kill switch, the `rl-evi
 stand-in and the live tool function (section 6, "B2 progress"). Phase B3 is merged (pull requests
 #21 and #22) and applied (2026-12-17) and passed its checkpoint: the policy engine `rl_tools` and its
 four Cedar policies are `ACTIVE`, the cases gateway uses it in `LOG_ONLY` and the live gateway in
-`ENFORCE` (section 6, "B3 progress"). Phase B4 is written and tested offline: 23 matrix rows through
+`ENFORCE` (section 6, "B3 progress"). Phase B4 is merged (pull request #25): 23 matrix rows through
 the golden role policies, the rendered Cedar policies in `cedarpy` and the tool function's input check
-(section 6, "B4 progress"); the owner decides on the pull request.
+(section 6, "B4 progress"). Phase B5 is merged (pull requests #26 and #27) and applied (2026-12-17) and
+passed its checkpoint: both gateways deliver logs and traces, and three calls in `LOG_ONLY` showed the
+decisions in the application log (section 6, "B5 progress"; `docs/observations.md`). Next: B6.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -129,11 +131,11 @@ does for Brief 3. Where a name differs, adapt the name in this plan, not the con
 | C1 | Policy engine | One engine `rl_tools`, attached to both gateways with a mode per gateway. Four policies: `cases_get_evidence`, `cases_get_runbook`, `live_get_evidence`, `live_get_runbook`. **OPEN:** one engine on two gateways; fallback is two engines. | Brief step 12. Engine and policy names take underscores. |
 | C2 | Cedar templates | `gateway/policies/*.cedar.tftpl`, placeholders of the form `${name}` only. Terraform renders with `templatefile`. Python renders the same files with a dummy account for `cedarpy`. Golden files in `gateway/tests/rendered/` tie both renderers: `terraform test` and pytest each compare with them. | No account ID in Git, and no silent difference between what is tested and what is deployed. |
 | C3 | Shape of a permit | `principal is AgentCore::IamEntity`, one `action ==`, `resource == AgentCore::Gateway::"<arn>"`, and a `when` clause with the principal check, `context.input has source`, the `source` test and the profile set. Never an unconditional permit. `validation_mode` stays `FAIL_ON_ANY_FINDINGS`. | Default validation can reject a bare permit, and the service rejects an unconstrained resource. |
-| C4 | Principal match | `principal.id` holds "the caller's IAM ARN". **OPEN:** role ARN or assumed-role session ARN. The first version accepts both forms; after the first `LOG_ONLY` span shows the real value, a PR keeps one. | The documentation does not say. `LOG_ONLY` exists for this. |
+| C4 | Principal match | `principal.id` holds "the caller's IAM ARN". **Seen in B5:** `arn:aws:sts::<account>:assumed-role/<role>`, no session name, in the application log (not in a span), for `rl-triage`. The policies accept both forms; a PR drops the session form after `rl-agent` has been seen (B7). | The documentation did not say. `LOG_ONLY` exists for this. |
 | C5 | Modes | Session A: cases gateway has no engine (IAM only). Session B: engine attached to cases in `LOG_ONLY`, moved to `ENFORCE` by a one-line tfvars PR after the matrix passes. Live gateway is created in `ENFORCE` with the engine attached before any policy exists, so it denies everything until its policies are created. | Brief step 12. The live gateway fails closed during its own creation. |
 | K1 | Kill switch | `aws_ssm_parameter` `/rl/agent/enabled`, String, initial `true`, `ignore_changes = [value]`. The live handler reads it on every call with a cache of at most 10 seconds. Any read error means disabled. Answer: `{"error": "agent disabled", "retryable": false}`. `tools/kill_switch.py on|off` (boto3) is the owner's lever. | Brief step 10. |
 | L1 | Live tool | `SendCommand` with document `rl-evidence`, target by tag `Project = aws-reliability-lab`, then poll for at most 20 seconds. No instance: `{"error": "no_target", "retryable": true}`. Every returned text is stored as `live/<sha256>.txt` before it is returned. | Brief steps 9 and 6. SSM is asynchronous. |
-| O1 | Seeing decisions | Per gateway: delivery sources `APPLICATION_LOGS` (to a log group, 7 days) and `TRACES` (destination type `XRAY`). Decisions are read from spans in `aws/spans` (attribute `aws.agentcore.policy.authorization_decision`) and from the metrics `AllowDecisions`, `DenyDecisions` in `AWS/Bedrock-AgentCore`. | The documentation says the application log holds no decisions; the brief says a community report disagrees. Phase B5 looks and writes down what is there. |
+| O1 | Seeing decisions | Per gateway: delivery sources `APPLICATION_LOGS` (to a log group, 7 days) and `TRACES` (destination type `XRAY`). Decisions are read from spans in `aws/spans` (attribute `aws.agentcore.policy.authorization_decision`) and from the metrics `AllowDecisions`, `DenyDecisions` in `AWS/Bedrock-AgentCore`. | The documentation says the application log holds no decisions; the brief says a community report disagrees. **B5: the log does hold them** (with the caller); in `LOG_ONLY` the span holds `LOG_ONLY_ASYNC` only. The metrics count them. `docs/observations.md`. |
 | O2 | Transaction Search | In `bootstrap/`: log resource policy for `xray.amazonaws.com` on `aws/spans`, `aws_xray_trace_segment_destination = "CloudWatchLogs"`, indexing rule `Default`. | It changes the whole account, so the admin applies it, not `rl-apply`. Removing the resource does not switch it back; the ADR says so. |
 | M1 | Decision matrix | `gateway/tests/decision_matrix.yaml`, ≥ 20 rows: `principal`, `gateway`, `tool`, `input`, `expected`, and `layer` (`iam`, `cedar` or `function`). | The extra column says who decides. That is the first understanding question. |
 | P1 | Golden policies | Each role policy is a file `bootstrap/policies/<role>.json.tftpl`. `terraform test` renders it with account `111122223333` and compares it with `bootstrap/tests/golden/<role>.json`. It also asserts that each role has exactly these inline policies and no managed policy. | Brief step 15, in CI, without AWS. One renderer: Terraform. |
@@ -1299,7 +1301,7 @@ applied. The calls and the reading of spans come after the owner's apply (part 2
   resources only; the service asks for it on a gateway too. The other open question (`Describe*Deliver*`,
   `PutResourcePolicy`) did not come up. A second apply then stopped with "timeout while waiting for
   plugin to start", a local start problem of the provider that is not a permission error.
-- [ ] Permissions fix (branch `b5-permissions-vended-logs`), one new statement
+- [x] Permissions fix (pull request #27, merged 2026-12-17), one new statement
   `AgentCoreVendedLogsForLabGateways` in the apply role: `bedrock-agentcore:AllowVendedLogDeliveryForResource`
   on `gateway/rl-tools-*`, the same resource as the gateway statement next to it. Golden file changed
   in the same pull request.
@@ -1312,14 +1314,31 @@ applied. The calls and the reading of spans come after the owner's apply (part 2
   - Checks: `terraform test` in `bootstrap/` 12 passed; `check_golden.py` 68 of 68 as expected;
     `tools/tests` 132 passed; `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: 1 to
     change, the inline policy of the apply role.
-- Next: the owner applies `bootstrap/` (the new statement) and then `infra/` again (expect 8 to add:
-  four delivery sources and four deliveries). Then, as `rl-triage` and one
-  call each: an allowed `get_evidence`, a `get_evidence` with `source: "live"`, and one with a bad
-  profile, all in `LOG_ONLY`; read the spans and both metrics, settle C4 from the principal in the
-  span, read the application log, and write `docs/observations.md`.
+- [x] Owner (2026-12-17): applied `bootstrap/` (1 change) and `infra/` again. Pull request #27
+  merged. All four delivery sources and four deliveries exist; the plan of `infra/` as `rl-plan`
+  shows no changes.
+
+**B5 progress (2026-12-17), part 2: the three calls.** *Checkpoint passed.* Written in
+`docs/observations.md`; the saved record is `results/gateway/b5-policy-log-2026-12-17.json`.
+- Three calls as `rl-triage` on the cases gateway in `LOG_ONLY`: an allowed `get_evidence`, one with
+  `source: "live"` and one with the profile `shell`. The first got its evidence; the other two reached
+  the function, which answered `bad_source` and `bad_profile`: in `LOG_ONLY` the policy changes nothing.
+- The application log holds the decisions: `Policy evaluation completed` (ALLOW, determining policy
+  `cases_get_evidence`) and two `Policy evaluation denied request` (DENY, "No policy applies to the
+  request (denied by default)."), each with the caller and the engine. The documentation says it holds
+  none; the brief's community report is right.
+- **C4 settled for `rl-triage`:** `principal.id` is `arn:aws:sts::<account>:assumed-role/rl-triage`, with
+  no session name. The session form in the policies stays until `rl-agent` has been seen (B7).
+- In `LOG_ONLY` the invoke span has the decision `LOG_ONLY_ASYNC`, not `ALLOW` or `DENY`, and does not
+  name the caller. The decision cannot be read from a span there.
+- Metrics (hour of the calls, `AuthorizeAction`, `LOG_ONLY`): `AllowDecisions` 1, `DenyDecisions` 2.
+  `ToolName` is a dimension of `PartiallyAuthorizeActions` only, and the `LogOnly*` metrics are absent.
+- The gateway log also keeps request and response bodies for 7 days (why S2 and S4 redact in the function).
+- The live gateway has had no call; `ENFORCE` has not been run.
 
 **B6. Matrix live, then `ENFORCE` (brief step 14).** `tools/policy_matrix.py --profile rl-triage`.
-In `LOG_ONLY` it reads the decision from the span; the response is not changed by the policy. Then
+In `LOG_ONLY` it reads the decision from the application log (`Policy evaluation completed` or
+`denied request`; B5 showed the span does not hold it); the response is not changed by the policy. Then
 the tfvars PR moves cases to `ENFORCE`, the owner applies, and the matrix runs again and reads the
 decision from the response. Save the IAM denial for the live gateway and one policy denial with
 its span. SHOULD: compare the tool list each role sees with `expected_tools.yaml`.
@@ -1457,7 +1476,7 @@ are in use.
 | **RESOLVED** create calls for gateway and engine on the Free plan | Probe 2026-12-15: both created, READY and ACTIVE, and deleted (A1 results). |
 | **RESOLVED** whether `CreateGateway` also creates a workload identity | It does, and `DeleteGateway` removes it (A1 results). The gateway creates it with the caller's credentials: the first `infra/` applies were denied `TagResource` on `gateway/*` and then `CreateWorkloadIdentity`, and `rl-apply` got exactly those in pull requests #12 and #13 (section 6, "A5 first apply" and "A5 second apply"). |
 | **RESOLVED** gateway and engine ID formats (`<name>-<suffix>`) behind the patterns of decision I3 | Both are `<name>-<10 characters>`; the patterns stay (A1 results). |
-| **OPEN** `principal.id`: role ARN or session ARN | The Policy guide (read 2026-12-16) says `arn:aws:sts::<account>:assumed-role/<role>`, session name removed. The B3 policies accept that form and the form with a session; the first `LOG_ONLY` span (B5) shows which one arrives, and a PR keeps that one (C4). |
+| **RESOLVED for `rl-triage`** `principal.id`: role ARN or session ARN | The role ARN without a session name arrives (B5, read from the application log). The B3 policies still accept both forms; a PR keeps one after `rl-agent` has been seen in B7 (C4). |
 | **RESOLVED** one engine on two gateways | The B3 apply (2026-12-17): `rl_tools` is attached to both gateways, in `LOG_ONLY` and `ENFORCE`, and all four policies are `ACTIVE`. |
 | **OPEN** `inline_payload` built with `dynamic` blocks from JSON | `terraform validate` in A5; fallback `tool_schema { s3 }` pointing at the same file in the artifacts bucket. |
 | **OPEN** tool list filtered per caller in `ENFORCE` | The SHOULD test in B6. The documentation page read on 2026-12-14 does not state the filtering. Accepted MCP versions are known from the probe (A1 results). |
