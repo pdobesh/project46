@@ -1263,6 +1263,39 @@ calls as `rl-triage` in `LOG_ONLY`: one allowed, one with `source: "live"`, one 
 Read the spans and both metrics. Fix C4 from the principal value in the span. Read the application
 log too and write what it holds into `docs/observations.md`.
 
+**B5 progress (2026-12-17), part 1: the deliveries.** Written by Claude on branch `b5-deliveries`, not
+applied. The calls and the reading of spans come after the owner's apply (part 2).
+- Module `tool-gateway` gets `deliveries.tf`, on when `var.deliveries` is true; `infra/` sets it from
+  `var.gateway_deliveries` (default `true`) for both gateways. Per gateway:
+  - log group `/aws/vendedlogs/bedrock-agentcore/gateway/APPLICATION_LOGS/<gateway name>`, 7 days;
+  - delivery sources `<name>-logs` (`APPLICATION_LOGS`) and `<name>-traces` (`TRACES`), both with the
+    gateway as `resource_arn`;
+  - destinations `<name>-logs` (`CWL`, the log group) and `<name>-traces` (`XRAY`);
+  - one delivery per kind; the trace delivery waits for the log delivery (a precaution).
+  - Every name fits the resource policies and the apply role of `bootstrap/` as they are: no change to
+    `bootstrap/` is part of this pull request.
+- `infra/tests/deliveries.tftest.hcl` (4 runs): the kinds, types and tags; both sources are their own
+  gateway; the log destination is the gateway's log group; the names are covered by the golden
+  resource policies and by the apply role's golden grants; the switch off leaves nothing. With the log
+  group renamed to a name outside the pattern three runs fail (checked).
+- Checks: `terraform fmt`, `validate`, `terraform test` 23 passed; `terraform plan -lock=false` as
+  `rl-plan`: 14 to add (7 per gateway), 0 to change, 0 to destroy.
+- What AWS documentation says (read 2026-12-17):
+  - Gateway application logs do not hold policy decisions; those are in the spans (`aws/spans`,
+    attribute `aws.agentcore.policy.authorization_decision`, values `ALLOW` and `DENY`) and in the metrics
+    `AllowDecisions` and `DenyDecisions` (namespace `AWS/Bedrock-AgentCore`, dimensions including
+    `Mode`, `ToolName`, `PolicyEngine`). B5 still looks at the application log and writes down what it holds.
+  - `bedrock-agentcore:AllowVendedLogDeliveryForResource` is listed for memory and payment-manager
+    resources only, not for a gateway; the plan does not grant it.
+  - The caller of the delivery calls needs the `logs:*Delivery*` actions the apply role already has;
+    the documentation does not say whether `Describe*Deliver*` (resource `*`) or `PutResourcePolicy`
+    is also asked for when the resource policies exist. **OPEN:** the apply names what is missing;
+    each missing action becomes one narrow permissions pull request (rule in section 7).
+- Next: the owner applies `infra/` (expect 14 to add) after the merge. Then, as `rl-triage` and one
+  call each: an allowed `get_evidence`, a `get_evidence` with `source: "live"`, and one with a bad
+  profile, all in `LOG_ONLY`; read the spans and both metrics, settle C4 from the principal in the
+  span, read the application log, and write `docs/observations.md`.
+
 **B6. Matrix live, then `ENFORCE` (brief step 14).** `tools/policy_matrix.py --profile rl-triage`.
 In `LOG_ONLY` it reads the decision from the span; the response is not changed by the policy. Then
 the tfvars PR moves cases to `ENFORCE`, the owner applies, and the matrix runs again and reads the
