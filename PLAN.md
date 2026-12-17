@@ -1343,6 +1343,25 @@ the tfvars PR moves cases to `ENFORCE`, the owner applies, and the matrix runs a
 decision from the response. Save the IAM denial for the live gateway and one policy denial with
 its span. SHOULD: compare the tool list each role sees with `expected_tools.yaml`.
 
+**B6 progress (2026-12-17), part 1: the tool, offline.**
+- [x] `tools/policy_matrix.py` (new). The same 23 rows as the offline matrix. `--dry-run` prints each row
+  and what it should give in `LOG_ONLY` or `ENFORCE` (`--cases-mode`), with no AWS call. A profile runs
+  the rows of the principal it signs as (`rl-triage`: rows 1 to 14 and 23, so 15 calls; `default`, that is
+  `claude-ro`: row 15). The calls are made one after another as the profile; the gateways and their modes are
+  read as `default`. The decision of each call is read from the gateway's application log and matched in
+  time order (a different number of events than calls fails the run), and the caller in the event must be
+  the role ARN without a session name (C4). The rows of IAM are not called: the connection must be refused
+  with 401 or 403. The report is masked and keeps the evidence ID only, never the text.
+- [x] `agent/mcp_client.py`: `connect()` signs for the cases or the live gateway (`check_lab_endpoint`); the
+  agent keeps `check_endpoint`, which accepts the cases gateway only.
+- [x] `tools/tests/test_policy_matrix.py`: expectations equal the offline matrix in both modes; a run with
+  fakes; wrong response, wrong decision, wrong caller and a missing log event each fail; the report holds no
+  account id and no evidence text. Whole suite passes; the read of the gateways as `claude-ro` returns cases
+  `LOG_ONLY` and live `ENFORCE`.
+- [ ] Owner asks for the live run in `LOG_ONLY`: `tools/policy_matrix.py --profile rl-triage --save` (15 calls
+  on the cases gateway and 2 refused connections to the live gateway; about 3 minutes for the log).
+- [ ] Then the tfvars pull request for `ENFORCE`, the owner's apply, and the run again.
+
 **B7. Identity proof and kill switch (brief steps 10, 11 and 15).** `identity_check.py` (P2) for
 `rl-agent` and `rl-triage` on SSM, Lambda invoke, the state bucket, IAM, Step Functions and EC2.
 `kill_switch.py off`, call both live tools, save the two `agent disabled` answers, `on` again.

@@ -84,6 +84,26 @@ def check_endpoint(url: str | None) -> str:
     return url
 
 
+LAB_ENDPOINT = re.compile(
+    r"https://rl-tools-(?:cases|live)-[a-z0-9]{10}\.gateway\.bedrock-agentcore\.eu-north-1\.amazonaws\.com/mcp"
+)
+
+
+def check_lab_endpoint(url: str | None) -> str:
+    """The URL if it is the cases or the live gateway in eu-north-1, else ValueError.
+
+    connect() signs for either lab gateway (the live matrix of Phase B6 calls both). The agent keeps
+    the stricter check_endpoint, which accepts the cases gateway only.
+    """
+    if not url:
+        raise ValueError(f"no endpoint: pass --endpoint or set {ENDPOINT_ENV}")
+    if not LAB_ENDPOINT.fullmatch(url):
+        raise ValueError(
+            "the endpoint must be https://rl-tools-<cases|live>-<id>.gateway.bedrock-agentcore.eu-north-1.amazonaws.com/mcp"
+        )
+    return url
+
+
 def expected_tools(schema_path: Path = TOOLS_SCHEMA) -> list[str]:
     """The names the cases gateway serves: <target>___<tool> for every tool of the schema file."""
     tools = json.loads(schema_path.read_text(encoding="utf-8"))["tools"]
@@ -226,7 +246,7 @@ async def connect(endpoint: str, profile: str, refused: list[int] | None = None)
     if credentials is None:
         raise ValueError(f"profile {profile} has no credentials")
     transport = aws_iam_streamablehttp_client(
-        check_endpoint(endpoint),
+        check_lab_endpoint(endpoint),
         aws_service=SERVICE,
         aws_region=REGION,
         credentials=credentials,
