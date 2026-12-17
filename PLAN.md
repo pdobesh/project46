@@ -25,10 +25,10 @@ through the gateway, which the owner starts. Phase B1, the second permissions pu
 merged (pull request #17) and applied (2026-12-16): three roles, Transaction Search and two delivery
 resource policies in `bootstrap/`, all equal to Git (section 6, "B1 progress"). Phase B2 is
 merged (pull request #19) and applied (2026-12-16): the kill switch, the `rl-evidence` document
-stand-in and the live tool function (section 6, "B2 progress"). Phase B3 is written and planned:
-the policy engine `rl_tools`, four Cedar policies from templates with golden renders, the engine on
-the cases gateway in `LOG_ONLY`, and the live gateway in `ENFORCE` (section 6, "B3 progress"); the
-owner applies `infra/` after the merge.
+stand-in and the live tool function (section 6, "B2 progress"). Phase B3 is merged (pull requests
+#21 and #22) and applied (2026-12-17) and passed its checkpoint: the policy engine `rl_tools` and its
+four Cedar policies are `ACTIVE`, the cases gateway uses it in `LOG_ONLY` and the live gateway in
+`ENFORCE` (section 6, "B3 progress"). Next: B4.
 Working folder: `C:\pokusy\project46`.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
@@ -1185,7 +1185,7 @@ renders. Attach to cases in `LOG_ONLY`. Create the second module instance `rl-to
     `policy-engine/*`, the create-time placeholder, as `CreateGateway` was in A5.
   - Not created: the engine, the four policies and the live gateway and its target. The cases gateway
     was not changed.
-- [ ] Permissions fix (branch `b3-permissions-engine-tag`), one new statement
+- [x] Permissions fix (pull request #22, merged 2026-12-17), one new statement
   `AgentCoreTagNewPolicyEngine` in `rl-apply`:
   - Grant: `bedrock-agentcore:TagResource` on `policy-engine/${*}` (IAM's literal asterisk: the
     placeholder only), with `aws:RequestTag/Project = aws-reliability-lab` and `aws:TagKeys`
@@ -1201,12 +1201,20 @@ renders. Attach to cases in `LOG_ONLY`. Create the second module instance `rl-to
     `terraform plan -lock=false` of `bootstrap/` as `claude-ro`: 1 to change, the inline policy of
     the apply role.
   - Then the owner applies `bootstrap/` as `tf-admin` and `infra/` again as `rl-apply`.
-- [ ] After the apply, read-only:
-  - `GetPolicyEngine` is `ACTIVE`;
-  - all four policies are `ACTIVE` with `FAIL_ON_ANY_FINDINGS` (the checkpoint);
-  - both gateways are `READY` with the engine in their modes;
-  - the smoke test of the cases gateway as `rl-triage` still passes (`LOG_ONLY` changes nothing);
-  - a new plan shows no changes.
+- [x] Owner (2026-12-17): applied `bootstrap/` (the new statement), then `infra/` again. The
+  engine, its four policies, and the live gateway and target were created; the cases gateway got
+  the engine in place.
+- [x] After the apply, read-only (`claude-ro`, boto3), **checkpoint passed**:
+  - Engine `rl_tools`: `ACTIVE`, with the three tags.
+  - All four policies `ACTIVE`. The service accepted each with the default validation
+    (`FAIL_ON_ANY_FINDINGS`): no finding on any permit.
+  - `rl-tools-cases`: `READY`, engine `rl_tools` in `LOG_ONLY`, target `cases` `READY`, ID unchanged.
+  - `rl-tools-live`: `READY`, engine `rl_tools` in `ENFORCE`, target `live` `READY`.
+  - One engine on two gateways works (decision C1): the fallback of two engines is not needed.
+  - Smoke test of the cases gateway as `rl-triage` (not saved): passed, with the same runbook
+    evidence ID as in `results/gateway/smoke-2026-12-15.json`. `LOG_ONLY` changed nothing a caller
+    sees.
+  - `terraform plan -lock=false` as `rl-plan`: "No changes".
 
 **B4. Matrix, offline (brief step 14).** `decision_matrix.yaml` (section 8). pytest builds the
 Cedar request the way the gateway does and asks `cedarpy`; rows with layer `iam` are checked
@@ -1358,7 +1366,7 @@ are in use.
 | **RESOLVED** whether `CreateGateway` also creates a workload identity | It does, and `DeleteGateway` removes it (A1 results). The gateway creates it with the caller's credentials: the first `infra/` applies were denied `TagResource` on `gateway/*` and then `CreateWorkloadIdentity`, and `rl-apply` got exactly those in pull requests #12 and #13 (section 6, "A5 first apply" and "A5 second apply"). |
 | **RESOLVED** gateway and engine ID formats (`<name>-<suffix>`) behind the patterns of decision I3 | Both are `<name>-<10 characters>`; the patterns stay (A1 results). |
 | **OPEN** `principal.id`: role ARN or session ARN | The Policy guide (read 2026-12-16) says `arn:aws:sts::<account>:assumed-role/<role>`, session name removed. The B3 policies accept that form and the form with a session; the first `LOG_ONLY` span (B5) shows which one arrives, and a PR keeps that one (C4). |
-| **OPEN** one engine on two gateways | The Policy guide says a policy applies to every gateway associated with the engine, as far as its scope matches; B3 attaches one engine to both. The B3 apply confirms it; fallback two engines, `rl_tools_cases` and `rl_tools_live`. |
+| **RESOLVED** one engine on two gateways | The B3 apply (2026-12-17): `rl_tools` is attached to both gateways, in `LOG_ONLY` and `ENFORCE`, and all four policies are `ACTIVE`. |
 | **OPEN** `inline_payload` built with `dynamic` blocks from JSON | `terraform validate` in A5; fallback `tool_schema { s3 }` pointing at the same file in the artifacts bucket. |
 | **OPEN** tool list filtered per caller in `ENFORCE` | The SHOULD test in B6. The documentation page read on 2026-12-14 does not state the filtering. Accepted MCP versions are known from the probe (A1 results). |
 | **OPEN** retention of the service-created log group `aws/spans` | Look in B5; if Terraform cannot own it, the owner sets 7 days once and the README says so. |
