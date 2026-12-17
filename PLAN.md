@@ -32,8 +32,40 @@ four Cedar policies are `ACTIVE`, the cases gateway uses it in `LOG_ONLY` and th
 the golden role policies, the rendered Cedar policies in `cedarpy` and the tool function's input check
 (section 6, "B4 progress"). Phase B5 is merged (pull requests #26 and #27) and applied (2026-12-17) and
 passed its checkpoint: both gateways deliver logs and traces, and three calls in `LOG_ONLY` showed the
-decisions in the application log (section 6, "B5 progress"; `docs/observations.md`). Next: B6.
+decisions in the application log (section 6, "B5 progress"; `docs/observations.md`). Phase B6 is
+half done (2026-12-17): `tools/policy_matrix.py` ran the live matrix as `rl-triage` with the cases gateway in
+`LOG_ONLY` and passed 15 of 15 rows (pull requests #29, #30 and #31). **This repository is now a record:
+`project47` (Brief 7) has taken over the infrastructure, see "Handover to project47" below.** What is left of
+B6 (the cases gateway in `ENFORCE` and the matrix run again), B7 and B8 are not done here.
 Working folder: `C:\pokusy\project46`.
+
+### Handover to project47 (2026-12-17)
+
+- **What happened.** Observed (read-only, 2026-12-17): `project47/infra/terraform.tfstate` appeared in the state
+  bucket at 18:09 UTC with almost the size of this repository's infra state (153,828 against 153,829 bytes), and
+  the state keys under `project46/` were hidden with delete markers at 18:09:58 and 18:10:05 UTC. That indicates a
+  move of the Terraform state to `project47`; the owner confirmed in chat that they did it and that `project47`
+  took over the infrastructure. `project47` started as a copy of this tree (commit `6a35da8`) and has its own
+  `bootstrap/` and `infra/`; its history has the commit "State move of D7".
+- **Roles.** Both trees define the same role names (`rl-plan`, `rl-apply`, `rl-triage`, `rl-agent` and the gateway
+  and tool roles). In the live account the last apply wins. Observed on 2026-12-17 with `iam get-role-policy` as
+  `claude-ro`: the live `rl-plan` and `rl-apply` policies name `project47` and the state statement of `rl-plan` reads
+  `project47/*` only. The roles are shared on purpose, not separated.
+- **Consequence for this repository.** Do not plan or apply `bootstrap/` or `infra/` from here: a plan as `rl-plan`
+  was refused with HTTP 403 on the `project46/infra` state on 2026-12-17, and a second state for the same resources
+  is dangerous. The golden
+  role files in `bootstrap/tests/golden/` describe this repository's roles as of the last apply (2026-12-17,
+  pull request #27), not the live ones.
+- **A mistake worth keeping.** After the move, the infra state of this repository was restored from its previous
+  version (17:19 UTC) before the intent was asked about. That left two states for the same resources, to be hidden
+  again by the owner (owner-only step); no apply was run from either.
+- **What moves to `project47`.** B6 `ENFORCE` for the cases gateway is a one-line change of the default of
+  `cases_policy_mode` in its `infra/variables.tf` (still `LOG_ONLY` there on 2026-12-17) plus the two tests that
+  pin the mode; this repository's passing matrix (`results/gateway/matrix-2026-12-17-log_only.json`) is the
+  evidence that the mode may be switched. B7 (identity proof, kill switch) and B8 (documents, ADR 0005) follow
+  there or are closed by the owner.
+- **Not checked.** Whether the live gateways, policy engine and buckets are now in the state of `project47` in
+  full; whether `project47` has applied the policy engine and gateways, or only reads them.
 Repository: `pdobesh/project46`, **public**, same rules as `project45` (section 4, GitHub).
 
 Plan written 2026-12-14 for version 2 of the brief. Facts marked *(checked 2026-12-14)* were read
